@@ -11,8 +11,91 @@
 
 extern lk_u32 yukino_mt6893_i2c_pack(unsigned slot);
 
-static struct lk_power_bus gauge_bus, charger_bus;
+static struct lk_power_bus gauge_bus, charger_bus, bl_bus;
 static unsigned char ready, charger_ok, open_stage;
+static unsigned char bl_inited, bl_ok, bl_saved_lsb, bl_saved_msb, bl_saved_en;
+
+extern int printf(const char *fmt, ...);
+
+static int bl_read8(unsigned reg, unsigned char *out)
+{
+    unsigned char cmd = (unsigned char)reg, val = 0;
+    if (!bl_bus.transfer || bl_bus.transfer(bl_bus.context, 0x11U, &cmd, 1U, &val, 1U) != 0)
+        return -1;
+    *out = val;
+    return 0;
+}
+
+static int bl_write8(unsigned reg, unsigned char val)
+{
+    unsigned char buf[2] = { (unsigned char)reg, val };
+    if (!bl_bus.transfer || bl_bus.transfer(bl_bus.context, 0x11U, buf, 2U, NULL, 0U) != 0)
+        return -1;
+    return 0;
+}
+
+static void bl_init_once(void)
+{
+    if (bl_inited)
+        return;
+    bl_inited = 1U;
+    DTEntry node;
+    const void *val = NULL;
+    unsigned len = 0;
+    if (SecureDTLookupEntry(NULL, "/yukino-storage", &node) != kSuccess ||
+        SecureDTGetProperty(node, "compatible", &val, &len) != kSuccess ||
+        len != sizeof("mediatek,mt6893-ufshci") ||
+        memcmp(val, "mediatek,mt6893-ufshci", len) != 0)
+        return;
+    if (yukino_i2c_open(2U, 0x11f01000ULL, 0x11f02000ULL, 1U, 200U, 201U, 1U, &bl_bus) != 0) {
+        printf("YN:bl init i2c6_err\n");
+        return;
+    }
+    unsigned char id = 0, cfg = 0, lsb = 0, msb = 0, en = 0;
+    if (bl_read8(0x01U, &id) != 0 || bl_read8(0x02U, &cfg) != 0 ||
+        bl_read8(0x04U, &lsb) != 0 || bl_read8(0x05U, &msb) != 0 ||
+        bl_read8(0x08U, &en) != 0) {
+        printf("YN:bl init ktz_err\n");
+        return;
+    }
+    bl_saved_lsb = lsb;
+    bl_saved_msb = msb;
+    bl_saved_en = (en & 0x40U) ? en : (unsigned char)(en | 0x40U);
+    if ((bl_saved_en & 0x3fU) == 0U)
+        bl_saved_en |= 0x3fU;
+    bl_ok = 1U;
+    printf("YN:bl init ok=1 id=%02x cfg=%02x brt=%02x%02x en=%02x\n",
+           (unsigned)id, (unsigned)cfg, (unsigned)msb, (unsigned)lsb, (unsigned)en);
+}
+
+void chopin_backlight_set(int on)
+{
+    bl_init_once();
+    if (!bl_ok)
+        return;
+    int rc = 0;
+    if (!on) {
+        unsigned char lsb = 0, msb = 0, en = 0;
+        if (bl_read8(0x04U, &lsb) == 0 && bl_read8(0x05U, &msb) == 0 &&
+            bl_read8(0x08U, &en) == 0 && (en & 0x40U)) {
+            bl_saved_lsb = lsb;
+            bl_saved_msb = msb;
+            bl_saved_en = en;
+        }
+        if (bl_write8(0x04U, 0x00U) != 0 ||
+            bl_write8(0x05U, 0x00U) != 0 ||
+            bl_write8(0x08U, (unsigned char)(bl_saved_en & ~0x40U)) != 0)
+            rc = -1;
+    } else {
+        if (bl_write8(0x04U, bl_saved_lsb) != 0 ||
+            bl_write8(0x05U, bl_saved_msb) != 0 ||
+            bl_write8(0x08U, (unsigned char)(bl_saved_en | 0x40U)) != 0)
+            rc = -1;
+    }
+    printf("YN:bl set on=%d rc=%d brt=%02x%02x en=%02x\n",
+           on ? 1 : 0, rc, (unsigned)bl_saved_msb, (unsigned)bl_saved_lsb,
+           (unsigned)(on ? (bl_saved_en | 0x40U) : (bl_saved_en & ~0x40U)));
+}
 static struct lk_battery_sample last_sample;
 static struct lk_mt6360_diag last_mt_diag;
 static unsigned last_mt_id, sample_ok_cnt, sample_err_cnt;
@@ -76,6 +159,7 @@ int yukino_power_open(void)
     apply_charger(&s);
     last_mt_id = mt_id;
     last_sample = s;
+    bl_init_once();
     open_stage = 4U;
     ready = 1U;
     return 0;

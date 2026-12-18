@@ -18,12 +18,13 @@ CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）
 - Sandbox 容器路径查询（`__mac_syscall("Sandbox", 4, ...)`），修复 PlugInKit 系统扩展崩溃及屏幕使用时间小组件数据显示
 - Sandbox `Application Support` 目录删除保护（`mpo_vnode_check_unlink` / `mpo_vnode_check_rename_from`），拦截 `PosterBoard` 开机清理误删 `com.apple.remotemanagementd` 与 `videosubscriptionsd`，修复重启后「设置 → 屏幕使用时间」闪退
 - MT6359P PMIC 硬件 RTC 写回支持（`YukinoPlatformExpert::setGMTTimeOfDay` → `RTC_WRTGR`），NTP 对时后持久化硬件时钟，修复冷启动时间回退导致 `chronod` 负一屏小组件卡加载
+- KTZ8866 屏幕背光硬件开关（I2C6 `0x11`）与锁屏/亮屏同步唤醒：灭屏立即断背光，亮屏等待首帧有效画面翻页后再同步点亮背光，消除黑底背光抢亮
 
 ## 待继续完善
 
 - GPU 渲染流畅度与帧时间优化
 - 机身物理扬声器与麦克风硬件音频驱动
-- 电源键 / 背光调节与 USB 通信完善
+- 亮度条精细调节与 USB 通信完善
 
 ## 目录
 

@@ -322,6 +322,7 @@ static inline uint32_t perfRd32(vm_offset_t base, uint32_t off)
 
 extern "C" void yukino_ui_wifi(const char *line) { (void)line; }
 extern "C" void yukino_ui_power(const char *a, const char *b) { (void)a; (void)b; }
+extern "C" void chopin_backlight_set(int on);
 extern "C" void yukino_ui_crash_ex(const char *name, int pid, int exit_code, int sig, uint64_t exception,
     uint64_t subcode, uint64_t slide, uint64_t mh, uint64_t pc, uint64_t lr, uint64_t far,
     unsigned reason_namespace, uint64_t reason_code, const char *reason_desc, const char *bt_str,
@@ -398,6 +399,9 @@ public:
 	bool          fTouchDebug;
 	uint32_t      fFlushTicks;    /* vsync ticks between panel copies */
 	bool          fPowerOff;      /* RequestPowerChange(0) */
+	bool          fBacklightWakePending;
+	uint32_t      fWakeSwapID;
+	uint64_t      fWakeStartTime;
 	uint32_t      fFadeStep;      /* fade-out steps done while off */
 	struct FlipPlane { vm_offset_t va; uint32_t layer; uint32_t xOff; };
 	uint64_t      fBufPhys[2];
@@ -419,6 +423,8 @@ public:
 	IOReturn swap(const uint8_t *rec);
 	void present(const uint8_t *rec,const YukinoFrameRefs<YukinoSurface,YUKINO_FB_LAYERS> &);
     void complete(uint32_t id);
+	bool hasVisiblePixels(uintptr_t pixels, uint32_t *outLit, uint32_t *outPeak) const;
+	void maybeFinishWakeBacklight(uintptr_t pixels, uint32_t swapId);
 	void earlyDispProtect(void);
 	void recoverDisplay(vm_offset_t dscVa, vm_offset_t gpioVa, bool rightOn);
 	void initDisplayFlip(void);
@@ -618,6 +624,22 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
             (void)fb->touchOverlay(0, false);
         }
 
+	if (fb->fBacklightWakePending && !fb->fPowerOff) {
+		uint64_t wakeUs = flipTicksToUs(tEnter - fb->fWakeStartTime);
+		if (wakeUs >= 1200000ULL) {
+			bool doFallback = false;
+			IOLockLock(fb->fLock);
+			if (fb->fBacklightWakePending && !fb->fPowerOff) {
+				fb->fBacklightWakePending = false;
+				doFallback = true;
+			}
+			IOLockUnlock(fb->fLock);
+			if (doFallback) {
+				chopin_backlight_set(1);
+				IOLog("YUKINO FB: wake backlight on (+%llums timeout)\n", (unsigned long long)(wakeUs / 1000ULL));
+			}
+		}
+	}
 	uint64_t nowEnd = mach_absolute_time();
 	uint32_t nextUs = 1000U;
 	if (fb->fLastVblankTime > tEnter) {
@@ -1138,6 +1160,7 @@ AppleCLCD::present(const uint8_t *rec,const YukinoFrameRefs<YukinoSurface,YUKINO
                                         fConsolePaused = true;
                                         IOLog("YukinoXNU: first iOS display frame presented\n");
                                     }
+                                    maybeFinishWakeBacklight(fBufPixels[bi], get32(rec, 0x50));
                                     return;
                                 }
                             }
@@ -1197,7 +1220,72 @@ AppleCLCD::present(const uint8_t *rec,const YukinoFrameRefs<YukinoSurface,YUKINO
         if(!fConsolePaused){fConsolePaused=true;IOLog("YukinoXNU: first iOS display frame presented\n");}
         /* Consuming a fully clipped/empty transaction still completes its
          * fence. Visibility is independent of resource lifetime/completion. */
+        maybeFinishWakeBacklight((fFlipEnabled && !fFlipSafeMode) ? fBufPixels[fFrontIdx] : fPixels, get32(rec, 0x50));
         complete(get32(rec,0x50));
+}
+
+bool __attribute__((minsize))
+AppleCLCD::hasVisiblePixels(uintptr_t pixels, uint32_t *outLit, uint32_t *outPeak) const
+{
+	if (outLit) *outLit = 0;
+	if (outPeak) *outPeak = 0;
+	if (!pixels || !fWidth || !fHeight || !fRowBytes)
+		return true;
+	uint32_t lit = 0, peak = 0;
+	for (uint32_t gy = 1; gy <= 8; ++gy) {
+		uint32_t y = (uint32_t)(((uint64_t)fHeight * gy) / 9ULL);
+		uintptr_t rowAddr = pixels + (uintptr_t)y * fRowBytes;
+		for (uint32_t gx = 1; gx <= 8; ++gx) {
+			uint32_t x = (uint32_t)(((uint64_t)fWidth * gx) / 9ULL);
+			uintptr_t pAddr = rowAddr + (uintptr_t)x * 4U;
+			__asm__ volatile("dc civac, %0" :: "r"(pAddr) : "memory");
+		}
+	}
+	__asm__ volatile("dsb sy" ::: "memory");
+	for (uint32_t gy = 1; gy <= 8; ++gy) {
+		uint32_t y = (uint32_t)(((uint64_t)fHeight * gy) / 9ULL);
+		const volatile uint32_t *row = (const volatile uint32_t *)(pixels + (uintptr_t)y * fRowBytes);
+		for (uint32_t gx = 1; gx <= 8; ++gx) {
+			uint32_t x = (uint32_t)(((uint64_t)fWidth * gx) / 9ULL);
+			uint32_t px = row[x];
+			uint32_t r = (px >> 16) & 0xFFU;
+			uint32_t g = (px >> 8) & 0xFFU;
+			uint32_t b = px & 0xFFU;
+			uint32_t ch = (r > g) ? ((r > b) ? r : b) : ((g > b) ? g : b);
+			if (ch > peak) peak = ch;
+			if (ch >= 40U) ++lit;
+		}
+	}
+	if (outLit) *outLit = lit;
+	if (outPeak) *outPeak = peak;
+	return (lit >= 4U) || (peak >= 80U);
+}
+
+void __attribute__((minsize))
+AppleCLCD::maybeFinishWakeBacklight(uintptr_t pixels, uint32_t swapId)
+{
+	if (!fBacklightWakePending || fPowerOff)
+		return;
+	if (swapId <= fWakeSwapID)
+		return;
+	uint32_t lit = 0, peak = 0;
+	if (!hasVisiblePixels(pixels, &lit, &peak))
+		return;
+	bool doOn = false;
+	uint64_t startTicks = 0;
+	IOLockLock(fLock);
+	if (fBacklightWakePending && !fPowerOff) {
+		fBacklightWakePending = false;
+		startTicks = fWakeStartTime;
+		doOn = true;
+	}
+	IOLockUnlock(fLock);
+	if (doOn) {
+		chopin_backlight_set(1);
+		uint64_t ms = flipTicksToUs(mach_absolute_time() - startTicks) / 1000ULL;
+		IOLog("YUKINO FB: wake backlight on (+%llums, swap=%u, lit=%u, peak=%u)\n",
+		      (unsigned long long)ms, swapId, lit, peak);
+	}
 }
 
 /* Debug-only, native framebuffer workloop owns these writes. No MMIO, HID
@@ -1603,15 +1691,34 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 	case kYukinoFBRequestPowerChange:
 		if (args->scalarInputCount >= 1) {
 			bool off = args->scalarInput[0] == 0;
+			bool doBlOff = false;
+			bool doBlOnNow = false;
 			IOLockLock(fFB->fLock);
 			if (off != fFB->fPowerOff) {
 				fFB->fPowerOff = off;
 				fFB->fFadeStep = 0;
 				fFB->fDirty = true;     /* on: redraw the latest frame */
                 fFB->fContentDirty=true;
+				if (off) {
+					fFB->fBacklightWakePending = false;
+					doBlOff = true;
+				} else {
+					fFB->fBacklightWakePending = true;
+					fFB->fWakeSwapID = fFB->fSwapID;
+					fFB->fWakeStartTime = mach_absolute_time();
+				}
+			} else if (off) {
+				fFB->fBacklightWakePending = false;
+				doBlOff = true;
+			} else if (!fFB->fBacklightWakePending) {
+				doBlOnNow = true;
 			}
 			IOLockUnlock(fFB->fLock);
-			IOLog("YUKINO FB: display %s\n", off ? "off" : "on");
+			if (doBlOff)
+				chopin_backlight_set(0);
+			else if (doBlOnNow)
+				chopin_backlight_set(1);
+			IOLog("YUKINO FB: display %s%s\n", off ? "off" : "on", (!off && !doBlOnNow) ? " (backlight deferred)" : "");
 		}
 		break;
         case kYukinoFBSwapWait:
