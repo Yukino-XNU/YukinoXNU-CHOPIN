@@ -324,6 +324,8 @@ static inline uint32_t perfRd32(vm_offset_t base, uint32_t off)
 extern "C" void yukino_ui_wifi(const char *line) { (void)line; }
 extern "C" void yukino_ui_power(const char *a, const char *b) { (void)a; (void)b; }
 extern "C" void chopin_backlight_set(int on);
+extern "C" __attribute__((weak)) int chopin_backlight_start(void *) { return -1; }
+extern "C" __attribute__((weak)) void chopin_backlight_power(int on) { chopin_backlight_set(on); }
 extern "C" void yukino_ui_crash_ex(const char *name, int pid, int exit_code, int sig, uint64_t exception,
     uint64_t subcode, uint64_t slide, uint64_t mh, uint64_t pc, uint64_t lr, uint64_t far,
     unsigned reason_namespace, uint64_t reason_code, const char *reason_desc, const char *bt_str,
@@ -543,6 +545,7 @@ AppleCLCD::start(IOService *provider)
 	setProperty("YukinoSoftwareVsync",kOSBooleanTrue);
 	setProperty("DisplayPipePlaneBaseAlignment", 64ULL, 32);
 	registerService();
+	(void)chopin_backlight_start(this);
 	fBufPhys[0] = fPhys;
 	fBufPixels[0] = fPixels;
 	IOLog("YUKINO FB: AppleCLCD %ux%u stride %u at 0x%llx, default surface %u, presented as %ux%u\n",
@@ -642,7 +645,7 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
 			}
 			IOLockUnlock(fb->fLock);
 			if (doFallback) {
-				chopin_backlight_set(1);
+				chopin_backlight_power(1);
 				IOLog("YUKINO FB: wake backlight on (+%llums timeout)\n", (unsigned long long)(wakeUs / 1000ULL));
 			}
 		}
@@ -1296,7 +1299,7 @@ AppleCLCD::maybeFinishWakeBacklight(uintptr_t pixels, uint32_t swapId)
 	}
 	IOLockUnlock(fLock);
 	if (doOn) {
-		chopin_backlight_set(1);
+		chopin_backlight_power(1);
 		uint64_t ms = flipTicksToUs(mach_absolute_time() - startTicks) / 1000ULL;
 		IOLog("YUKINO FB: wake backlight on (+%llums, swap=%u, lit=%u, peak=%u)\n",
 		      (unsigned long long)ms, swapId, lit, peak);
@@ -1730,9 +1733,9 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 			}
 			IOLockUnlock(fFB->fLock);
 			if (doBlOff)
-				chopin_backlight_set(0);
+				chopin_backlight_power(0);
 			else if (doBlOnNow)
-				chopin_backlight_set(1);
+				chopin_backlight_power(1);
 			IOLog("YUKINO FB: display %s%s\n", off ? "off" : "on", (!off && !doBlOnNow) ? " (backlight deferred)" : "");
 		}
 		break;

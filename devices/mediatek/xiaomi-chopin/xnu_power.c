@@ -68,6 +68,38 @@ static void bl_init_once(void)
            (unsigned)id, (unsigned)cfg, (unsigned)msb, (unsigned)lsb, (unsigned)en);
 }
 
+int chopin_backlight_get_level(unsigned *out_level)
+{
+    bl_init_once();
+    if (!bl_ok || !out_level)
+        return -1;
+    *out_level = (((unsigned)bl_saved_msb) << 3) | ((unsigned)bl_saved_lsb & 0x07U);
+    return 0;
+}
+
+int chopin_backlight_set_level(unsigned level)
+{
+    bl_init_once();
+    if (!bl_ok)
+        return -1;
+    if (level > 2047U)
+        level = 2047U;
+    if (level == 0U) {
+        if (bl_write8(0x04U, 0x00U) != 0 ||
+            bl_write8(0x05U, 0x00U) != 0 ||
+            bl_write8(0x08U, (unsigned char)(bl_saved_en & ~0x40U)) != 0)
+            return -1;
+        return 0;
+    }
+    bl_saved_lsb = (unsigned char)(level & 0x07U);
+    bl_saved_msb = (unsigned char)((level >> 3) & 0xFFU);
+    if (bl_write8(0x04U, bl_saved_lsb) != 0 ||
+        bl_write8(0x05U, bl_saved_msb) != 0 ||
+        bl_write8(0x08U, (unsigned char)(bl_saved_en | 0x40U)) != 0)
+        return -1;
+    return 0;
+}
+
 void chopin_backlight_set(int on)
 {
     bl_init_once();

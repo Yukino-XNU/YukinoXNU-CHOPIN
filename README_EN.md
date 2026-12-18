@@ -18,13 +18,13 @@ YukinoXNU porting source tree for CHOPIN (Redmi Note 10 Pro 5G / POCO X3 GT, Med
 - Sandbox container path lookup (`__mac_syscall("Sandbox", 4, ...)`), fixing PlugInKit system extension crashes and Screen Time widget data display
 - Sandbox `Application Support` mutation guard (`mpo_vnode_check_unlink` / `mpo_vnode_check_rename_from`), preventing `PosterBoard` boot cleanup from deleting `com.apple.remotemanagementd` and `videosubscriptionsd` and fixing post-reboot Settings → Screen Time crashes
 - MT6359P PMIC hardware RTC write-back (`YukinoPlatformExpert::setGMTTimeOfDay` → `RTC_WRTGR`), persisting NTP-synced UTC time across reboots so `chronod` and Today View widgets render immediately on cold boot
-- KTZ8866 LCD hardware backlight power control (I2C6 `0x11`) with synchronized frame-on-wake: shuts off backlight immediately on screen lock and defers wake backlight until the first visible lock-screen frame flips to the display
+- KTZ8866 LCD hardware backlight control (I2C6 `0x11`, 11-bit `0..2047`): wired `AppleARMBacklight` to the iOS Control Center brightness slider with smooth fading, plus synchronized lock/wake control that shuts off the backlight immediately on lock and defers wake-on until the first visible lock-screen frame flips
 
 ## Work in Progress
 
 - GPU rendering smoothness and frame-time optimization
 - On-device physical speaker and microphone hardware audio drivers
-- Brightness slider control and USB communication improvements
+- USB communication and peripheral driver improvements
 
 ## Repository Layout
 
