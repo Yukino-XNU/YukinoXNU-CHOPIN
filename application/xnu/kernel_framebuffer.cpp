@@ -67,6 +67,7 @@ extern "C" {
 #include <lk/fb_blit.h>
 #include <lk/xnu_touch.h>
 #include <lk/xnu_power.h>
+#include <lk/xnu_viewport.h>
 extern unsigned char iso_font[256*16];
 extern uint32_t processor_avail_count;
 void yukino_cpu_debug_status(uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *, int32_t *);
@@ -382,7 +383,8 @@ class AppleCLCD : public IOMobileFramebuffer {
 public:
 	uint64_t      fPhys;
 	uint32_t      fWidth, fHeight, fRowBytes, fDpi;
-	uint32_t      fLogicalW, fLogicalH, fOffX, fOffY;
+	uint32_t      fLogicalW, fLogicalH;
+	struct lk_xnu_viewport fViewport;
 	uintptr_t     fPixels;          /* kernel mapping of the panel memory */
     IOBufferMemoryDescriptor *fComposition; /* cached, private complete-frame canvas */
 	IOMemoryMap  *fMap;
@@ -484,8 +486,13 @@ AppleCLCD::start(IOService *provider)
         if(cw && ch && cw->getLength()==4 && ch->getLength()==4){
             memcpy(&fLogicalW,cw->getBytesNoCopy(),4);memcpy(&fLogicalH,ch->getBytesNoCopy(),4);
         }
-        if(fLogicalW<fWidth || fLogicalH<fHeight || fLogicalW>16384 || fLogicalH>16384){fLogicalW=fWidth;fLogicalH=fHeight;}
-        fOffX=(fLogicalW-fWidth)/2; fOffY=(fLogicalH-fHeight)/2;
+        if(!fLogicalW || !fLogicalH || fLogicalW>16384 || fLogicalH>16384){fLogicalW=fWidth;fLogicalH=fHeight;}
+        int uiFit=1;
+        PE_parse_boot_argn("yukino-ui-fit",&uiFit,sizeof(uiFit));
+        if((uiFit==1 ? lk_xnu_viewport_panel:lk_xnu_viewport_fill)(fWidth,fHeight,fLogicalW,fLogicalH,&fViewport))
+            return false;
+        IOLog("YUKINO FB: viewport %ux%u origin=%d,%d policy=%s\n",
+              fViewport.width,fViewport.height,fViewport.x,fViewport.y,uiFit==1 ? "full-panel":"aspect-fill");
         if(!uiCrashLock){IOLock *next=IOLockAlloc();
             if(next && !OSCompareAndSwapPtr(NULL,next,&uiCrashLock))IOLockFree(next);}
 
@@ -1127,7 +1134,11 @@ AppleCLCD::present(const uint8_t *rec,const YukinoFrameRefs<YukinoSurface,YUKINO
                     int width = (int32_t)get32(b, 8), height = (int32_t)get32(b, 12);
                     if (sw <= 0 || sh <= 0) { sw = (int)onlySurf->width; sh = (int)onlySurf->height; }
                     if (width <= 0 || height <= 0) { width = (int)onlySurf->width; height = (int)onlySurf->height; }
-                    dx -= (int)fOffX; dy -= (int)fOffY;
+                    int pdx = fViewport.x + (int)(((int64_t)dx * (int64_t)fViewport.width) / (int64_t)fLogicalW);
+                    int pdx2 = fViewport.x + (int)(((int64_t)(dx + width) * (int64_t)fViewport.width) / (int64_t)fLogicalW);
+                    int pdy = fViewport.y + (int)(((int64_t)dy * (int64_t)fViewport.height) / (int64_t)fLogicalH);
+                    int pdy2 = fViewport.y + (int)(((int64_t)(dy + height) * (int64_t)fViewport.height) / (int64_t)fLogicalH);
+                    dx = pdx; dy = pdy; width = pdx2 - pdx; height = pdy2 - pdy;
                     if (dx <= 0 && dy <= 0 && dx + width >= (int)fWidth &&
                         dy + height >= (int)fHeight && sw > 0 && sh > 0) {
                         uint32_t stepX = (uint32_t)(((uint64_t)(uint32_t)sw << 16) / (uint64_t)(uint32_t)width);
@@ -1192,7 +1203,11 @@ AppleCLCD::present(const uint8_t *rec,const YukinoFrameRefs<YukinoSurface,YUKINO
                 int width=(int32_t)get32(b,8),height=(int32_t)get32(b,12);
                 if(sw<=0 || sh<=0){sw=(int)surface->width;sh=(int)surface->height;}
                 if(width<=0 || height<=0){width=(int)surface->width;height=(int)surface->height;}
-                dx-=(int)fOffX; dy-=(int)fOffY;
+                int pdx = fViewport.x + (int)(((int64_t)dx * (int64_t)fViewport.width) / (int64_t)fLogicalW);
+                int pdx2 = fViewport.x + (int)(((int64_t)(dx + width) * (int64_t)fViewport.width) / (int64_t)fLogicalW);
+                int pdy = fViewport.y + (int)(((int64_t)dy * (int64_t)fViewport.height) / (int64_t)fLogicalH);
+                int pdy2 = fViewport.y + (int)(((int64_t)(dy + height) * (int64_t)fViewport.height) / (int64_t)fLogicalH);
+                dx = pdx; dy = pdy; width = pdx2 - pdx; height = pdy2 - pdy;
                 int copied=isXr10 ? lk_fb_blit_xr10_scaled(&dst,&src,sx,sy,sw,sh,dx,dy,width,height) : lk_fb_blit_scaled(&dst,&src,sx,sy,sw,sh,dx,dy,width,height,changed);
                 if(copied>0)changed=1;
             }

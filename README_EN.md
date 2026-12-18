@@ -8,7 +8,7 @@ YukinoXNU porting source tree for CHOPIN (Redmi Note 10 Pro 5G / POCO X3 GT, Med
 
 - LK boot, GIC / PSCI / WDT / Entropy / UFS storage, and HFS+ root filesystem mount
 - XNU kernel boot to iOS SpringBoard desktop
-- Display output and touch input driver
+- Display output and touch input driver (full-panel zero-crop `lk_xnu_viewport` scaling with inverse HID touch mapping, configurable via `yukino-ui-fit`)
 - Mali-G77 MC9 GPU driver bring-up and userland rendering bridge
 - MT6360 charging management and battery telemetry
 - Persistent AKS keychain across reboots (retains Wi-Fi credentials, etc.)

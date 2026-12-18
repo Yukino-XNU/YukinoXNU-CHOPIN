@@ -51,6 +51,7 @@ SOFTWARE.
 extern "C" {
 #include <lk/xnu_console.h>
 #include <lk/xnu_touch.h>
+#include <lk/xnu_viewport.h>
 void yukino_touch_set_fw_reg(uint64_t phys, uint64_t size);
 #include <lk/xnu_buttons.h>
 #include <lk/buttons.h>
@@ -416,6 +417,7 @@ private:
 	IOFixed fX[YUKINO_TOUCH_FINGERS];
 	IOFixed fY[YUKINO_TOUCH_FINGERS];
 	lk_u32 fCanvasW, fCanvasH;
+	bool fFullCanvas;
 };
 OSDefineMetaClassAndStructors(YukinoHIDTouch, IOHIDEventService);
 
@@ -495,6 +497,9 @@ YukinoHIDTouch::start(IOService *provider)
 	struct lk_framebuffer fb;
 	uint32_t dpi=0;
 	if(!yukino_console_framebuffer(&fb)){
+		int uiFit=1;
+		PE_parse_boot_argn("yukino-ui-fit",&uiFit,sizeof(uiFit));
+		fFullCanvas=(uiFit==1);
 		fCanvasW=fb.width; fCanvasH=fb.height;
 		IORegistryEntry *disp=IORegistryEntry::fromPath("/arm-io/disp0",gIODTPlane);
 		if(disp){
@@ -607,10 +612,15 @@ void YukinoHIDTouch::touch(int finger,bool down,int x,int y)
     if(finger<0 || finger>=10 || yukino_console_framebuffer(&fb) || fb.width>65535 || fb.height>65535)return;
     struct lk_touch_frame report={0};
     IOLockLock(fLock);
+    struct lk_xnu_viewport viewport;
+    if((fFullCanvas ? lk_xnu_viewport_panel:lk_xnu_viewport_fill)
+        (fb.width,fb.height,fCanvasW?fCanvasW:fb.width,fCanvasH?fCanvasH:fb.height,&viewport)){
+        IOLockUnlock(fLock);return;
+    }
     for(unsigned i=0;i<10;++i){
         if(fDown[i])report.mask|=1U<<i;
-        report.x[i]=(lk_u16)(((uint64_t)fX[i]*fb.width)>>16);
-        report.y[i]=(lk_u16)(((uint64_t)fY[i]*fb.height)>>16);
+        report.x[i]=(lk_u16)lk_xnu_viewport_pixel(fX[i],fb.width,viewport.x,viewport.width);
+        report.y[i]=(lk_u16)lk_xnu_viewport_pixel(fY[i],fb.height,viewport.y,viewport.height);
     }
     IOLockUnlock(fLock);
     if(down)report.mask|=1U<<finger;else report.mask&=~(1U<<finger);
@@ -631,13 +641,13 @@ void YukinoHIDTouch::frame(const struct lk_touch_frame &report,UInt32 max_x,UInt
         bool down=(report.mask&(1U<<i))!=0;
         unsigned x=report.x[i]>=max_x ? max_x-1:report.x[i];
         unsigned y=report.y[i]>=max_y ? max_y-1:report.y[i];
-        uint32_t cw=(fCanvasW>=fb.width) ? fCanvasW:fb.width;
-        uint32_t ch=(fCanvasH>=fb.height) ? fCanvasH:fb.height;
-        uint64_t px=(uint64_t)x*fb.width/max_x + (cw-fb.width)/2;
-        uint64_t py=(uint64_t)y*fb.height/max_y + (ch-fb.height)/2;
-        if(px>=cw)px=cw-1; if(py>=ch)py=ch-1;
-        nx[i]=down ? (IOFixed)((px<<16)/cw):fX[i];
-        ny[i]=down ? (IOFixed)((py<<16)/ch):fY[i];
+        struct lk_xnu_viewport viewport;
+        if((fFullCanvas ? lk_xnu_viewport_panel:lk_xnu_viewport_fill)
+            (fb.width,fb.height,fCanvasW?fCanvasW:fb.width,fCanvasH?fCanvasH:fb.height,&viewport)){
+            IOLockUnlock(fLock);return;
+        }
+        nx[i]=down ? (IOFixed)lk_xnu_viewport_axis(x,max_x,fb.width,viewport.x,viewport.width):fX[i];
+        ny[i]=down ? (IOFixed)lk_xnu_viewport_axis(y,max_y,fb.height,viewport.y,viewport.height):fY[i];
         edge[i]=fEdge[i];
         if(!fDown[i] && down){
             edge[i]=x<(uint64_t)48*max_x/fb.width || x>=(uint64_t)(fb.width-48)*max_x/fb.width ||
