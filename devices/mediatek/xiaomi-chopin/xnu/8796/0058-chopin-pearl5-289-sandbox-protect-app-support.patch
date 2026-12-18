@@ -1,0 +1,102 @@
+--- a/bsd/kern/yukino_amfi.c
++++ b/bsd/kern/yukino_amfi.c
+@@ -16,6 +16,7 @@
+ #include <sys/codesign.h>
+ #include <pexpert/pexpert.h>
+ #include <sys/mount.h>
++#include <sys/namei.h>
+ #include <sys/proc.h>
+ #include <sys/proc_internal.h>
+ #include <sys/priv.h>
+@@ -511,8 +512,90 @@
+         return EPERM;
+     }
+ }
++static bool
++yukino_is_posterboard_owned_name(const char *name, size_t len)
++{
++    if (len >= 3 && strncmp(name, "PRB", 3) == 0) {
++        return true;
++    }
++    if (len >= 11 && strncmp(name, "PosterBoard", 11) == 0) {
++        return true;
++    }
++    if (len >= 21 && strncmp(name, "com.apple.PosterBoard", 21) == 0) {
++        return true;
++    }
++    return false;
++}
++
++/*
++ * PosterBoard runs uncontainerized (HOME=/var/mobile) and sweeps its
++ * Application Support directory on boot, deleting unrecognized sibling
++ * daemon directories (notably com.apple.remotemanagementd / ScreenTimeAgent
++ * and videosubscriptionsd). Match native iOS Sandbox behavior by denying
++ * PosterBoard unlink/rmdir/rename of non-PosterBoard entries under
++ * /private/var/mobile/Library/Application Support.
++ */
++static int
++yukino_sandbox_vnode_check_app_support_mutation(
++    kauth_cred_t cred __unused,
++    struct vnode *dvp,
++    struct label *dlabel __unused,
++    struct vnode *vp __unused,
++    struct label *label __unused,
++    struct componentname *cnp)
++{
++    struct proc *p = current_proc();
++    if (p == NULL || strcmp(p->p_comm, "PosterBoard") != 0 || dvp == NULL) {
++        return 0;
++    }
++
++    char *pathbuf = (char *)kalloc_data(MAXPATHLEN, Z_WAITOK);
++    if (pathbuf == NULL) {
++        return 0;
++    }
++    int pathlen = MAXPATHLEN;
++    int err = vn_getpath(dvp, pathbuf, &pathlen);
++    if (err != 0) {
++        kfree_data(pathbuf, MAXPATHLEN);
++        return 0;
++    }
++
++    static const char prefix_priv[] = "/private/var/mobile/Library/Application Support";
++    static const char prefix_var[]  = "/var/mobile/Library/Application Support";
++    const char *rel = NULL;
++    if (strncmp(pathbuf, prefix_priv, sizeof(prefix_priv) - 1) == 0) {
++        rel = pathbuf + (sizeof(prefix_priv) - 1);
++    } else if (strncmp(pathbuf, prefix_var, sizeof(prefix_var) - 1) == 0) {
++        rel = pathbuf + (sizeof(prefix_var) - 1);
++    }
++
++    int ret = 0;
++    if (rel != NULL) {
++        if (*rel == '\0') {
++            if (cnp != NULL && cnp->cn_nameptr != NULL && cnp->cn_namelen > 0) {
++                if (!yukino_is_posterboard_owned_name(cnp->cn_nameptr, (size_t)cnp->cn_namelen)) {
++                    ret = EPERM;
++                }
++            }
++        } else if (*rel == '/') {
++            const char *sub = rel + 1;
++            const char *slash = strchr(sub, '/');
++            size_t sublen = (slash != NULL) ? (size_t)(slash - sub) : strlen(sub);
++            if (!yukino_is_posterboard_owned_name(sub, sublen)) {
++                ret = EPERM;
++            }
++        }
++    }
++
++    kfree_data(pathbuf, MAXPATHLEN);
++    return ret;
++}
++
+ static const struct mac_policy_ops yukino_sandbox_ops={
+-    .mpo_policy_syscall=yukino_sandbox_call,.mpo_priv_grant=yukino_sandbox_privilege,
++    .mpo_policy_syscall=yukino_sandbox_call,
++    .mpo_priv_grant=yukino_sandbox_privilege,
++    .mpo_vnode_check_unlink=yukino_sandbox_vnode_check_app_support_mutation,
++    .mpo_vnode_check_rename_from=yukino_sandbox_vnode_check_app_support_mutation,
+ };
+ static struct mac_policy_conf yukino_sandbox_conf={
+     .mpc_name="Sandbox",.mpc_fullname="YukinoXNU unconfined iOS development policy",.mpc_ops=&yukino_sandbox_ops,

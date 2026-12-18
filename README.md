@@ -16,6 +16,7 @@ CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）
 - MT6635 蓝牙协议栈、Skywalk 音频管道、AirPods 自动回连与蓝牙 A2DP 音频输出
 - 虚拟音频 HAL（`PearlAudio`）与 `BlueTool` XPC 适配层
 - Sandbox 容器路径查询（`__mac_syscall("Sandbox", 4, ...)`），修复 PlugInKit 系统扩展崩溃及屏幕使用时间小组件数据显示
+- Sandbox `Application Support` 目录删除保护（`mpo_vnode_check_unlink` / `mpo_vnode_check_rename_from`），拦截 `PosterBoard` 开机清理误删 `com.apple.remotemanagementd` 与 `videosubscriptionsd`，修复重启后「设置 → 屏幕使用时间」闪退
 
 ## 待继续完善
 

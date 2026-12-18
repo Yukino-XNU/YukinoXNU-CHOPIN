@@ -16,6 +16,7 @@ YukinoXNU porting source tree for CHOPIN (Redmi Note 10 Pro 5G / POCO X3 GT, Med
 - MT6635 Bluetooth stack, Skywalk audio pipe, AirPods auto-reconnect, and Bluetooth A2DP audio output
 - Virtual Audio HAL (`PearlAudio`) and `BlueTool` XPC shim
 - Sandbox container path lookup (`__mac_syscall("Sandbox", 4, ...)`), fixing PlugInKit system extension crashes and Screen Time widget data display
+- Sandbox `Application Support` mutation guard (`mpo_vnode_check_unlink` / `mpo_vnode_check_rename_from`), preventing `PosterBoard` boot cleanup from deleting `com.apple.remotemanagementd` and `videosubscriptionsd` and fixing post-reboot Settings → Screen Time crashes
 
 ## Work in Progress
 
