@@ -1387,6 +1387,7 @@ static void chopin_bt_worker(void *arg, wait_result_t wr)
     (void)arg; (void)wr;
     static unsigned char pkt[4096];
     unsigned long btif = g_fd.btif_va;
+    unsigned idle_ticks = 0;
     while (g_fd.bt_live && btif) {
         int busy = 0;
         int n = chopin_bt_take_tx(pkt, sizeof(pkt));
@@ -1467,7 +1468,7 @@ static void chopin_bt_worker(void *arg, wait_result_t wr)
             }
             chopin_bluetooth_bridge_rx(pkt, (unsigned)n);
         }
-        if (!busy) delay_for_interval(2, NSEC_PER_MSEC);
+        if (busy) { idle_ticks = 0; } else { if (idle_ticks < 25U) ++idle_ticks; delay_for_interval(idle_ticks >= 25U ? 20U : 2U, NSEC_PER_MSEC); }
     }
     IOLog("BT_HCI: WORKER_EXIT err=%u tx=%u rx=%u\n", g_fd.bt_err, g_fd.bt_tx_cnt, g_fd.bt_rx_cnt);
     g_bt_worker_live = 0;

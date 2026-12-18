@@ -326,6 +326,11 @@ extern "C" void yukino_ui_power(const char *a, const char *b) { (void)a; (void)b
 extern "C" void chopin_backlight_set(int on);
 extern "C" __attribute__((weak)) int chopin_backlight_start(void *) { return -1; }
 extern "C" __attribute__((weak)) void chopin_backlight_power(int on) { chopin_backlight_set(on); }
+extern "C" __attribute__((weak)) void yukino_mali_set_power(int on) { (void)on; }
+extern "C" __attribute__((weak)) void yukino_cpu_dvfs_tick(int display_off, int temp_decic) { (void)display_off; (void)temp_decic; }
+extern "C" __attribute__((weak)) void yukino_cpu_boost_hint(void) {}
+static volatile int gYukinoDisplayOff = 0;
+extern "C" int yukino_display_is_off(void) { return __atomic_load_n(&gYukinoDisplayOff, __ATOMIC_ACQUIRE); }
 extern "C" void yukino_ui_crash_ex(const char *name, int pid, int exit_code, int sig, uint64_t exception,
     uint64_t subcode, uint64_t slide, uint64_t mh, uint64_t pc, uint64_t lr, uint64_t far,
     unsigned reason_namespace, uint64_t reason_code, const char *reason_desc, const char *bt_str,
@@ -427,6 +432,7 @@ public:
 	IOReturn swap(const uint8_t *rec);
 	void present(const uint8_t *rec,const YukinoFrameRefs<YukinoSurface,YUKINO_FB_LAYERS> &);
     void complete(uint32_t id);
+    void wakeVsync(void) { if (fVsync) fVsync->setTimeoutUS(1000U); }
 	bool hasVisiblePixels(uintptr_t pixels, uint32_t *outLit, uint32_t *outPeak) const;
 	void maybeFinishWakeBacklight(uintptr_t pixels, uint32_t swapId);
 	void earlyDispProtect(void);
@@ -591,14 +597,6 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
 	};
 
 	IOLockLock(fb->fLock);
-	if (sendVsync) {
-		fb->fLastVsyncSent = tEnter;
-		for (unsigned int i = 0; i < fb->fClients->getCount(); i++) {
-			IOMobileFramebufferUserClient *client =
-			    (IOMobileFramebufferUserClient *)fb->fClients->getObject(i);
-			client->notify(YUKINO_FB_NOTIFY_VSYNC, values, 6);
-		}
-	}
 	if (fb->fPowerOff) {
 		if(fb->fDirty){uint32_t consumed;memcpy(&consumed,fb->fPending+0x50,4);
 			if(consumed!=fb->fCompleted){fb->fCompleted=consumed;IOLockWakeup(fb->fLock,&fb->fCompleted,false);}}
@@ -613,8 +611,18 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
 			(void)yukino_console_present();
 		}
 		if (!usbProbed) (void)fb->touchOverlay(0, false);
-		sender->setTimeoutUS(YUKINO_FB_VSYNC_US);
+		sender->setTimeoutUS(250000U);
 		return;
+	}
+	if (sendVsync) {
+		static uint32_t sDvfsTickCnt = 0;
+		if (++sDvfsTickCnt >= 60U) { sDvfsTickCnt = 0U; yukino_cpu_dvfs_tick(-1, -1); }
+		fb->fLastVsyncSent = tEnter;
+		for (unsigned int i = 0; i < fb->fClients->getCount(); i++) {
+			IOMobileFramebufferUserClient *client =
+			    (IOMobileFramebufferUserClient *)fb->fClients->getObject(i);
+			client->notify(YUKINO_FB_NOTIFY_VSYNC, values, 6);
+		}
 	}
 	bool redraw=fb->fContentDirty;
     bool flush=fb->fDirty && (!redraw || (count%fb->fFlushTicks)==0);
@@ -627,7 +635,7 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
         }
         IOLockUnlock(fb->fLock);
         if(flush){
-            if(redraw){fb->fLastSwapTime=tEnter;fb->present(rec,frame);}
+            if(redraw){yukino_cpu_boost_hint();fb->fLastSwapTime=tEnter;fb->present(rec,frame);}
             else fb->complete(get32(rec,0x50));
         }
         else if(sendVsync && fb->fConsolePaused && (count%fb->fFlushTicks)==0){
@@ -1732,10 +1740,19 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 				doBlOnNow = true;
 			}
 			IOLockUnlock(fFB->fLock);
-			if (doBlOff)
+			__atomic_store_n(&gYukinoDisplayOff, off ? 1 : 0, __ATOMIC_RELEASE);
+			if (doBlOff) {
 				chopin_backlight_power(0);
-			else if (doBlOnNow)
-				chopin_backlight_power(1);
+				yukino_mali_set_power(0);
+				yukino_cpu_dvfs_tick(1, -1);
+			} else {
+				yukino_cpu_boost_hint();
+				yukino_cpu_dvfs_tick(0, -1);
+				yukino_mali_set_power(1);
+				fFB->wakeVsync();
+				if (doBlOnNow)
+					chopin_backlight_power(1);
+			}
 			IOLog("YUKINO FB: display %s%s\n", off ? "off" : "on", (!off && !doBlOnNow) ? " (backlight deferred)" : "");
 		}
 		break;

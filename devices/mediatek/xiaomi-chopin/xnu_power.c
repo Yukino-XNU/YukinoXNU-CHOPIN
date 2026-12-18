@@ -128,6 +128,7 @@ void chopin_backlight_set(int on)
            on ? 1 : 0, rc, (unsigned)bl_saved_msb, (unsigned)bl_saved_lsb,
            (unsigned)(on ? (bl_saved_en | 0x40U) : (bl_saved_en & ~0x40U)));
 }
+extern __attribute__((weak)) void yukino_cpu_dvfs_tick(int display_off, int temp_decic);
 static struct lk_battery_sample last_sample;
 static struct lk_mt6360_diag last_mt_diag;
 static unsigned last_mt_id, sample_ok_cnt, sample_err_cnt;
@@ -206,6 +207,7 @@ int yukino_power_sample(struct lk_battery_sample *s)
         return -1;
     }
     apply_charger(s);
+    if (yukino_cpu_dvfs_tick) yukino_cpu_dvfs_tick(-1, s->temperature_decic);
     last_sample = *s;
     sample_ok_cnt++;
     return 0;

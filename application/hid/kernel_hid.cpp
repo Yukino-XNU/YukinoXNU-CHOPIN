@@ -51,6 +51,8 @@ SOFTWARE.
 extern "C" {
 #include <lk/xnu_console.h>
 #include <lk/xnu_touch.h>
+extern "C" __attribute__((weak)) int yukino_display_is_off(void) { return 0; }
+extern "C" __attribute__((weak)) void yukino_cpu_boost_hint(void) {}
 #include <lk/xnu_viewport.h>
 void yukino_touch_set_fw_reg(uint64_t phys, uint64_t size);
 #include <lk/xnu_buttons.h>
@@ -580,6 +582,10 @@ void YukinoHIDTouch::pollFired(OSObject *owner,IOTimerEventSource *sender)
         if(self->fHardware!=1)return;
         self->setProperty("YukinoInputBackend","Goodix SPI6");
     }
+    if (yukino_display_is_off()) {
+        sender->setTimeoutMS(100);
+        return;
+    }
     struct lk_touch_frame report;
     int status=yukino_touch_poll(&report);
     if(status<0){
@@ -598,6 +604,7 @@ void YukinoHIDTouch::pollFired(OSObject *owner,IOTimerEventSource *sender)
     }else{
         self->fErrors=0;
         if(status==1){
+            if(report.mask)yukino_cpu_boost_hint();
             lk_u32 max_x,max_y;yukino_touch_bounds(&max_x,&max_y);
             self->frame(report,max_x,max_y);
             if(report.mask && !self->fFirstFrame){self->fFirstFrame=true;IOLog("YukinoXNU HID: first physical touch frame received\n");}

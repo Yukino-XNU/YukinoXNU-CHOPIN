@@ -530,7 +530,7 @@ static errno_t ioctl(ifnet_t interface,unsigned long cmd,void *data)
             IOLog("YN:sr l=%u rc=%d\n",r.length,error);
             return result(r.type,true,error);
         }
-        if(r.type!=19){if(r.type!=383)IOLog("YN:set_unsup t=%u l=%u v=%u\n",r.type,r.length,r.value);return result(r.type,true,EOPNOTSUPP);}
+        if(r.type!=19){if(r.type!=383 && r.type!=51)IOLog("YN:set_unsup t=%u l=%u v=%u\n",r.type,r.length,r.value);return result(r.type,true,EOPNOTSUPP);}
         if(r.length!=24)return result(r.type,true,EINVAL);
         error=copyin((user_addr_t)r.data,buffer,r.length);
         unsigned enabled=0;if(!error)error=lk_wifi_ios_power(buffer,r.length,&enabled);

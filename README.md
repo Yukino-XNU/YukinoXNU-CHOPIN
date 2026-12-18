@@ -19,6 +19,8 @@ CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）
 - Sandbox `Application Support` 目录删除保护（`mpo_vnode_check_unlink` / `mpo_vnode_check_rename_from`），拦截 `PosterBoard` 开机清理误删 `com.apple.remotemanagementd` 与 `videosubscriptionsd`，修复重启后「设置 → 屏幕使用时间」闪退
 - MT6359P PMIC 硬件 RTC 写回支持（`YukinoPlatformExpert::setGMTTimeOfDay` → `RTC_WRTGR`），NTP 对时后持久化硬件时钟，修复冷启动时间回退导致 `chronod` 负一屏小组件卡加载
 - KTZ8866 屏幕背光控制（I2C6 `0x11`，11-bit `0..2047`）：已通过 `AppleARMBacklight` 对接 iOS 控制中心亮度条实时调节与渐变，同时支持锁屏立即断背光及亮屏等待首帧有效画面翻页后再同步点亮背光，消除黑底背光抢亮
+- 自动锁屏与息屏变暗支持：通过 `CommCenter` 轻量 XPC 桩（`yukino_commcenter_stub.c`）补齐 `SpringBoard` 空闲锁屏状态链路，修复亮屏不自动变暗与不自动息屏问题
+- 功耗与温控优化：支持熄屏时 Mali-G77 MC9 GPU 自动休眠与亮屏/任务到达瞬时唤醒（Shader/Tiler/L2 断电、MFGPLL 停振、`VGPU` 降压至 `600 mV`），熄屏暂停高频 VSync/触控轮询并降低 USB/蓝牙空闲轮询开销；实现 MT6893 四档动态 CPU 调频调压与基于 `BQ28Z610` 电池温度的迟滞温控（熄屏 `728/520 MHz`、高温保护 `1248/988 MHz`、亮屏常规 `1404/1196 MHz`、触摸/重绘满血加速 `2200/1612 MHz`），采用三阶段安全升降压（`MT6315` `VPROC1/2` + `MT6359P` `VSRAM_PROC1/2`）显著降低机身发热并解除 `MT6360` 高温充电限流
 
 ## 待继续完善
 

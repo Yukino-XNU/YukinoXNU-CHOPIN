@@ -54,6 +54,7 @@ extern int yukino_pwrap_write16(unsigned int addr, unsigned short val);
 #define MT6315_BUCK_VBUCK1_DBG0         0x1499U /* L416, L3535: DA_VOSEL [7:0] */
 #define MT6315_BUCK_VBUCK1_DBG4         0x149DU /* L420, L3551: DA_EN [0] */
 #define VGPU_750MV_SEL                  0x78U   /* mt6315-regulator.c L326: linear_min_sel=0x30, 0x78*6.25=750mV */
+#define VGPU_IDLE_600MV_SEL             0x60U   /* 0x60*6.25=600mV safe parked idle rail */
 
 /* Mali-G77 MMU (AS0) & Job Manager (JS1) registers (mali-r25p0 regmap.h & regmap_jm.h) */
 #define MT6893_MALI_MMU_INTID   (32U + 363U) /* mt6893.dts L3128: SPI 363 */
@@ -184,6 +185,9 @@ extern int yukino_pwrap_write16(unsigned int addr, unsigned short val);
 #define MALI_SHADER_PWRON_LO    0x180U
 #define MALI_TILER_PWRON_LO     0x190U
 #define MALI_L2_PWRON_LO        0x1A0U
+#define MALI_SHADER_PWROFF_LO   0x1C0U
+#define MALI_TILER_PWROFF_LO    0x1D0U
+#define MALI_L2_PWROFF_LO       0x1E0U
 #define MALI_CMD_SOFT_RESET     0x001U
 #define MALI_IRQ_RESET_DONE     (1U << 8)
 #define MALI_JM_CONFIG          0xF00U  /* [19:16] IDVS_GROUP_SIZE */
@@ -192,6 +196,12 @@ extern int yukino_pwrap_write16(unsigned int addr, unsigned short val);
 static unsigned long g_top_va, g_infra_va, g_spm_va, g_apmixed_va, g_spmi_va, g_mfgcfg_va, g_mali_va;
 static volatile uint32_t g_mali_irq_cnt;
 static int g_gpu_probed, g_gpu_err = -1;
+static volatile int g_mali_pm_lock;
+static volatile int g_spmi_lock;
+static volatile int g_cpu_dvfs_lock;
+static inline void spmi_lock_acq(void) { while (__atomic_exchange_n(&g_spmi_lock, 1, __ATOMIC_ACQUIRE)) __asm__ volatile("yield"); }
+static inline void spmi_lock_rel(void) { __atomic_store_n(&g_spmi_lock, 0, __ATOMIC_RELEASE); }
+static volatile int g_mali_sleeping;
 static char g_gpu_cached[256];
 static uint32_t g_mali_hw_info[9]; /* id, sh, l2, ti, as, js, clk, vgpu, vsram */
 
@@ -486,6 +496,40 @@ static int mali_pwron_wait(unsigned long pwron_reg, unsigned long ready_reg, uin
     }
     return 0;
 }
+
+static int mali_pwroff_wait(unsigned long pwroff_reg, unsigned long ready_reg, uint32_t mask)
+{
+    if (!mask) return 0;
+    wr32(pwroff_reg, mask);
+    uint64_t t0 = cnt_now(), lim = us_to_ticks(50000U);
+    while ((rd32(ready_reg) & mask) != 0U) {
+        if (cnt_now() - t0 >= lim)
+            return -1;
+        udelay_cnt(20U);
+    }
+    return 0;
+}
+
+static void gpu_vgpu_set_sel(uint8_t sel)
+{
+    if (!g_spmi_va) return;
+    spmi_lock_acq();
+    int wr_rc = spmi_write8(g_spmi_va, MT6315_VGPU_SLAVE, MT6315_BUCK_TOP_ELR0, sel);
+    spmi_lock_rel();
+    if (wr_rc) return;
+    uint64_t t0 = cnt_now(), lim = us_to_ticks(5000U);
+    uint8_t dbg0 = 0;
+    for (;;) {
+        spmi_lock_acq();
+        int rd_rc = spmi_read8(g_spmi_va, MT6315_VGPU_SLAVE, MT6315_BUCK_VBUCK1_DBG0, &dbg0);
+        spmi_lock_rel();
+        if (!rd_rc && dbg0 == sel) break;
+        if (cnt_now() - t0 >= lim) break;
+        udelay_cnt(25U);
+    }
+}
+
+void yukino_mali_set_power(int on);
 
 void yukino_chopin_gpu_diag(char *buf, size_t cap)
 {
@@ -1104,6 +1148,8 @@ __attribute__((minsize)) int yukino_gpu_blit_fb(uint64_t dst_phys, uint32_t dst_
 {
     if (!g_mali_va || g_gpu_fb_tripped)
         return -1;
+    if (__atomic_load_n(&g_mali_sleeping, __ATOMIC_ACQUIRE))
+        yukino_mali_set_power(1);
     if (!g_gpu_blit_ready && mali_init_blit_as0() != 0)
         return -1;
     if (dst_w != 1080U || dst_h != 2400U || (dst_bpr & 3U) || (is_xr10 && (dst_bpr & 15U)) || (src_bpr & 3U) ||
@@ -1352,6 +1398,8 @@ int yukino_mali_submit(uint32_t as_id, uint32_t js_slot, uint64_t jc_va,
     if (!g_gpu_probed || g_gpu_err != 0 || !g_mali_va ||
         as_id < 1U || as_id > 7U || js_slot > 1U || !jc_va || !out_fence)
         return -1;
+    if (__atomic_load_n(&g_mali_sleeping, __ATOMIC_ACQUIRE))
+        yukino_mali_set_power(1);
     int was_idle = (__atomic_load_n(&g_mali_js_fence[0], __ATOMIC_ACQUIRE) == 0ULL &&
                     __atomic_load_n(&g_mali_js_fence[1], __ATOMIC_ACQUIRE) == 0ULL);
     if (wait_fence) {
@@ -1405,6 +1453,258 @@ int yukino_mali_read_hw_info(struct yukino_mali_hw_info *out)
         p64[i] = (uint64_t)rd32(g_mali_va + off) | ((uint64_t)rd32(g_mali_va + off + 4U) << 32);
     }
     return 0;
+}
+
+static int mali_pm_lock_acquire(uint32_t timeout_us)
+{
+    uint64_t t0 = cnt_now(), lim = us_to_ticks(timeout_us);
+    while (__atomic_exchange_n(&g_mali_pm_lock, 1, __ATOMIC_ACQ_REL) != 0) {
+        if (cnt_now() - t0 >= lim) return -1;
+        udelay_cnt(50U);
+    }
+    return 0;
+}
+
+static void mali_pm_lock_release(void)
+{
+    __atomic_store_n(&g_mali_pm_lock, 0, __ATOMIC_RELEASE);
+}
+
+void yukino_mali_set_power(int on)
+{
+    if (chopin_is_qemu || !__atomic_load_n(&g_gpu_probed, __ATOMIC_ACQUIRE) ||
+        g_gpu_err != 0 || !g_mali_va || !g_top_va || !g_apmixed_va)
+        return;
+    if (on) {
+        if (!__atomic_load_n(&g_mali_sleeping, __ATOMIC_ACQUIRE)) return;
+        if (mali_pm_lock_acquire(200000U) != 0) return;
+        if (__atomic_load_n(&g_mali_sleeping, __ATOMIC_ACQUIRE)) {
+            unsigned clk_mhz = 0;
+            gpu_vgpu_set_sel(VGPU_750MV_SEL);
+            udelay_cnt(100U);
+            (void)gpu_top_mux_on(&clk_mhz);
+            (void)mali_pwron_wait(g_mali_va + MALI_L2_PWRON_LO, g_mali_va + MALI_L2_READY_LO, g_mali_hw_info[2]);
+            (void)mali_pwron_wait(g_mali_va + MALI_TILER_PWRON_LO, g_mali_va + MALI_TILER_READY_LO, g_mali_hw_info[3]);
+            (void)mali_pwron_wait(g_mali_va + MALI_SHADER_PWRON_LO, g_mali_va + MALI_SHADER_READY_LO, g_mali_hw_info[1]);
+            __atomic_store_n(&g_mali_l2_inv_req, 1U, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_mali_sleeping, 0, __ATOMIC_RELEASE);
+            printf("YN:gpu wake clk=%u sh=%x l2=%x ti=%x\n", clk_mhz,
+                   rd32(g_mali_va + MALI_SHADER_READY_LO),
+                   rd32(g_mali_va + MALI_L2_READY_LO),
+                   rd32(g_mali_va + MALI_TILER_READY_LO));
+        }
+        mali_pm_lock_release();
+        return;
+    }
+    if (__atomic_load_n(&g_mali_sleeping, __ATOMIC_ACQUIRE)) return;
+    if (mali_pm_lock_acquire(200000U) != 0) return;
+    if (!__atomic_load_n(&g_mali_sleeping, __ATOMIC_ACQUIRE)) {
+        if (mali_js_lock(0U, 100000U) == 0) {
+            if (mali_js_lock(1U, 100000U) == 0) {
+                if (mali_js_lock(2U, 100000U) == 0) {
+                    (void)mali_js_drain_locked(0U, 0U, 200000U, NULL);
+                    (void)mali_js_drain_locked(1U, 0U, 200000U, NULL);
+                    (void)mali_pwroff_wait(g_mali_va + MALI_SHADER_PWROFF_LO, g_mali_va + MALI_SHADER_READY_LO, g_mali_hw_info[1]);
+                    (void)mali_pwroff_wait(g_mali_va + MALI_TILER_PWROFF_LO, g_mali_va + MALI_TILER_READY_LO, g_mali_hw_info[3]);
+                    (void)mali_pwroff_wait(g_mali_va + MALI_L2_PWROFF_LO, g_mali_va + MALI_L2_READY_LO, g_mali_hw_info[2]);
+                    gpu_top_mux_switch(TOP_MUX_MFG_PARENT_SAFE);
+                    wr32(g_apmixed_va + MFGPLL_CON0, rd32(g_apmixed_va + MFGPLL_CON0) & ~1U);
+                    udelay_cnt(5U);
+                    wr32(g_apmixed_va + MFGPLL_CON3, rd32(g_apmixed_va + MFGPLL_CON3) | 2U);
+                    wr32(g_apmixed_va + MFGPLL_CON3, rd32(g_apmixed_va + MFGPLL_CON3) & ~1U);
+                    gpu_vgpu_set_sel(VGPU_IDLE_600MV_SEL);
+                    __atomic_store_n(&g_mali_sleeping, 1, __ATOMIC_RELEASE);
+                    printf("YN:gpu sleep sh=%x l2=%x ti=%x\n",
+                           rd32(g_mali_va + MALI_SHADER_READY_LO),
+                           rd32(g_mali_va + MALI_L2_READY_LO),
+                           rd32(g_mali_va + MALI_TILER_READY_LO));
+                    mali_js_unlock(2U);
+                }
+                mali_js_unlock(1U);
+            }
+            mali_js_unlock(0U);
+        }
+    }
+    mali_pm_lock_release();
+}
+
+
+/* MT6893 4-Tier Dynamic CPU DVFS + Thermal Control */
+#define APMIXED_ARMPLL_LL_CON1   0x20CU
+#define APMIXED_ARMPLL_BL0_CON1  0x21CU
+#define APMIXED_ARMPLL_BL1_CON1  0x22CU
+#define APMIXED_ARMPLL_BL2_CON1  0x23CU
+#define APMIXED_ARMPLL_BL3_CON1  0x24CU
+#define APMIXED_CCIPLL_CON1      0x25CU
+#define MT6315_VPROC1_SLAVE      6U
+#define MT6315_VPROC1_ELR        0x1449U
+#define MT6315_VPROC1_DBG0       0x1499U
+#define MT6315_VPROC1_DBG4       0x149DU
+#define MT6315_VPROC2_SLAVE      7U
+#define MT6315_VPROC2_ELR        0x144DU
+#define MT6315_VPROC2_DBG0       0x1599U
+#define MT6315_VPROC2_DBG4       0x159DU
+#define MT6359_VSRAM_PROC1_ELR   0x1B44U
+#define MT6359_VSRAM_PROC1_MON   0x1E8CU
+#define MT6359_VSRAM_PROC1_VOSEL 0x1E90U
+#define MT6359_VSRAM_PROC1_TRK0  0x1EA2U
+#define MT6359_VSRAM_PROC2_ELR   0x1B46U
+#define MT6359_VSRAM_PROC2_MON   0x1EACU
+#define MT6359_VSRAM_PROC2_VOSEL 0x1EB0U
+#define MT6359_VSRAM_PROC2_TRK0  0x1EC2U
+
+struct cpu_opp_tier {
+    uint32_t bl_dds, bl_pd, ll_dds, ll_pd, cci_dds, cci_pd;
+    uint8_t  v1, s1, v2, s2;
+    uint16_t bl_mhz, ll_mhz;
+};
+static const struct cpu_opp_tier g_cpu_tiers[4] = {
+    { 0x1C0000U, 2U, 0x140000U, 2U, 0x140000U, 2U, 0x6EU, 46U, 0x6EU, 46U,  728U,  520U },
+    { 0x180000U, 1U, 0x130000U, 1U, 0x1C0000U, 2U, 0x7AU, 58U, 0x7AU, 58U, 1248U,  988U },
+    { 0x1B0000U, 1U, 0x170000U, 1U, 0x120000U, 1U, 0x80U, 64U, 0x80U, 64U, 1404U, 1196U },
+    { 0x152761U, 0U, 0x0F8000U, 0U, 0x170000U, 1U, 0x9BU, 91U, 0x90U, 80U, 2200U, 1612U },
+};
+static volatile uint64_t g_cpu_boost_until;
+static volatile int g_cpu_last_disp_off;
+static volatile int g_cpu_last_temp = 350;
+static int g_cpu_tier_cur = -1, g_cpu_thermal_active, g_cpu_init_logged;
+
+static int spmi_rd8_safe(uint8_t sl, uint16_t rg, uint8_t *v) {
+    spmi_lock_acq(); int rc = spmi_read8(g_spmi_va, sl, rg, v); spmi_lock_rel(); return rc;
+}
+static int spmi_wr8_safe(uint8_t sl, uint16_t rg, uint8_t v) {
+    spmi_lock_acq(); int rc = spmi_write8(g_spmi_va, sl, rg, v); spmi_lock_rel(); return rc;
+}
+static uint32_t pll_con1_to_mhz(uint32_t c1) {
+    return (uint32_t)(((uint64_t)(c1 & 0x3FFFFFU) * 26ULL) >> (14U + ((c1 >> 24) & 7U)));
+}
+static void cpu_pll_set(uint32_t off, uint32_t dds, uint32_t pd) {
+    uint32_t c1 = rd32(g_apmixed_va + off), cur_pd = (c1 >> 24) & 7U;
+    if (pd > cur_pd) { c1 = (c1 & ~(7U << 24)) | (pd << 24); wr32(g_apmixed_va + off, c1); udelay_cnt(5U); }
+    c1 = (c1 & ~0x3FFFFFU) | (dds & 0x3FFFFFU) | (1U << 31);
+    wr32(g_apmixed_va + off, c1); udelay_cnt(30U);
+    if (pd < cur_pd) { c1 = (c1 & ~(7U << 24)) | (pd << 24); wr32(g_apmixed_va + off, c1); udelay_cnt(5U); }
+}
+static void cpu_set_all_plls(const struct cpu_opp_tier *t) {
+    cpu_pll_set(APMIXED_ARMPLL_BL0_CON1, t->bl_dds, t->bl_pd);
+    cpu_pll_set(APMIXED_ARMPLL_BL1_CON1, t->bl_dds, t->bl_pd);
+    cpu_pll_set(APMIXED_ARMPLL_BL2_CON1, t->bl_dds, t->bl_pd);
+    cpu_pll_set(APMIXED_ARMPLL_BL3_CON1, t->bl_dds, t->bl_pd);
+    cpu_pll_set(APMIXED_ARMPLL_LL_CON1,  t->ll_dds, t->ll_pd);
+    cpu_pll_set(APMIXED_CCIPLL_CON1,     t->cci_dds, t->cci_pd);
+}
+static int cpu_rail_ramp(uint8_t sl, uint16_t ve, uint16_t vd0, uint16_t vd4,
+                         uint16_t se, uint16_t sm, uint16_t sv, uint16_t st,
+                         uint8_t tv, uint8_t ts, int dir_only) {
+    uint8_t ven = 0, cv = 0; uint16_t smv = 0, stv = 0, srb = 0;
+    if (spmi_rd8_safe(sl, vd4, &ven) || !(ven & 1U)) return -1;
+    if (spmi_rd8_safe(sl, vd0, &cv)) return -2;
+    if (yukino_pwrap_read16(sm, &smv) || !(smv & 1U)) return -3;
+    if (yukino_pwrap_read16(st, &stv) || (stv & 1U)) return -4;
+    if (yukino_pwrap_read16(sv, &srb)) return -5;
+    uint32_t cvu = (uint32_t)cv * 6250U, csu = 500000U + (((uint32_t)srb >> 8) & 0x7FU) * 6250U;
+    uint32_t tvu = (uint32_t)tv * 6250U, tsu = 500000U + (uint32_t)ts * 6250U;
+    if (tsu < 750000U) tsu = 750000U;
+    if (cvu < 550000U || cvu > 1150000U || csu < 700000U || csu > 1200000U) return -6;
+    if (dir_only > 0) { if (tvu < cvu) tvu = cvu; if (tsu < csu) tsu = csu; }
+    else if (dir_only < 0) { if (tvu > cvu) tvu = cvu; if (tsu > csu) tsu = csu; }
+    for (int i = 0; i < 10 && (cvu != tvu || csu != tsu); ++i) {
+        if (tvu > cvu || tsu > csu) {
+            if (csu < tsu) {
+                uint32_t nx = (tsu > cvu + 200000U) ? (cvu + 200000U) : tsu;
+                if (nx > csu) {
+                    uint8_t sel = (uint8_t)((nx - 500000U) / 6250U); uint16_t raw = 0;
+                    if (yukino_pwrap_read16(se, &raw) || yukino_pwrap_write16(se, (uint16_t)((raw & ~0x7FU) | (sel & 0x7FU)))) return -7;
+                    int ok = 0;
+                    for (int p = 0; p < 25; ++p) { udelay_cnt(80U); if (!yukino_pwrap_read16(sv, &srb)) { uint32_t uv = 500000U + (((uint32_t)srb >> 8) & 0x7FU) * 6250U; if (uv >= 500000U + (uint32_t)sel * 6250U) { csu = uv; ok = 1; break; } } }
+                    if (!ok) return -8;
+                }
+            }
+            if (cvu < tvu) {
+                uint32_t nx = (csu > 100000U && tvu > csu - 100000U) ? (csu - 100000U) : tvu;
+                if (nx > cvu) {
+                    uint8_t sel = (uint8_t)(nx / 6250U);
+                    if (spmi_wr8_safe(sl, ve, sel)) return -9;
+                    int ok = 0;
+                    for (int p = 0; p < 25; ++p) { udelay_cnt(80U); if (!spmi_rd8_safe(sl, vd0, &cv) && cv >= sel) { cvu = (uint32_t)cv * 6250U; ok = 1; break; } }
+                    if (!ok) return -10;
+                }
+            }
+        } else {
+            if (cvu > tvu) {
+                uint32_t nx = (csu > 200000U && tvu < csu - 200000U) ? (csu - 200000U) : tvu;
+                if (nx < cvu) {
+                    uint8_t sel = (uint8_t)(nx / 6250U);
+                    if (spmi_wr8_safe(sl, ve, sel)) return -11;
+                    int ok = 0;
+                    for (int p = 0; p < 25; ++p) { udelay_cnt(80U); if (!spmi_rd8_safe(sl, vd0, &cv) && cv <= sel) { cvu = (uint32_t)cv * 6250U; ok = 1; break; } }
+                    if (!ok) return -12;
+                }
+            }
+            if (csu > tsu) {
+                uint32_t nx = (tsu < cvu + 100000U) ? (cvu + 100000U) : tsu;
+                if (nx < 750000U) nx = 750000U;
+                if (nx < csu) {
+                    uint8_t sel = (uint8_t)((nx - 500000U) / 6250U); uint16_t raw = 0;
+                    if (yukino_pwrap_read16(se, &raw) || yukino_pwrap_write16(se, (uint16_t)((raw & ~0x7FU) | (sel & 0x7FU)))) return -13;
+                    int ok = 0;
+                    for (int p = 0; p < 25; ++p) { udelay_cnt(80U); if (!yukino_pwrap_read16(sv, &srb)) { uint32_t uv = 500000U + (((uint32_t)srb >> 8) & 0x7FU) * 6250U; if (uv <= 500000U + (uint32_t)sel * 6250U) { csu = uv; ok = 1; break; } } }
+                    if (!ok) return -14;
+                }
+            }
+        }
+    }
+    return 0;
+}
+static void cpu_dvfs_apply_locked(int target, int temp_decic) {
+    if (target == g_cpu_tier_cur) return;
+    if (!g_cpu_init_logged) {
+        g_cpu_init_logged = 1; uint8_t v1 = 0, v2 = 0;
+        (void)spmi_rd8_safe(MT6315_VPROC1_SLAVE, MT6315_VPROC1_DBG0, &v1);
+        (void)spmi_rd8_safe(MT6315_VPROC2_SLAVE, MT6315_VPROC2_DBG0, &v2);
+        printf("YN:cpu init bl=%u ll=%u cci=%u v1=%umV v2=%umV\n",
+               pll_con1_to_mhz(rd32(g_apmixed_va + APMIXED_ARMPLL_BL0_CON1)),
+               pll_con1_to_mhz(rd32(g_apmixed_va + APMIXED_ARMPLL_LL_CON1)),
+               pll_con1_to_mhz(rd32(g_apmixed_va + APMIXED_CCIPLL_CON1)),
+               ((unsigned)v1 * 625U) / 100U, ((unsigned)v2 * 625U) / 100U);
+    }
+    const struct cpu_opp_tier *t = &g_cpu_tiers[target];
+    /* Phase 1: raise any rail needing higher voltage BEFORE touching PLLs */
+    int rc1 = cpu_rail_ramp(MT6315_VPROC1_SLAVE, MT6315_VPROC1_ELR, MT6315_VPROC1_DBG0, MT6315_VPROC1_DBG4,
+                            MT6359_VSRAM_PROC1_ELR, MT6359_VSRAM_PROC1_MON, MT6359_VSRAM_PROC1_VOSEL, MT6359_VSRAM_PROC1_TRK0, t->v1, t->s1, +1);
+    int rc2 = cpu_rail_ramp(MT6315_VPROC2_SLAVE, MT6315_VPROC2_ELR, MT6315_VPROC2_DBG0, MT6315_VPROC2_DBG4,
+                            MT6359_VSRAM_PROC2_ELR, MT6359_VSRAM_PROC2_MON, MT6359_VSRAM_PROC2_VOSEL, MT6359_VSRAM_PROC2_TRK0, t->v2, t->s2, +1);
+    if (rc1 == 0 && rc2 == 0) {
+        /* Phase 2: switch all PLLs safely */
+        cpu_set_all_plls(t);
+        /* Phase 3: lower any rail needing lower voltage AFTER PLLs are lowered */
+        rc1 = cpu_rail_ramp(MT6315_VPROC1_SLAVE, MT6315_VPROC1_ELR, MT6315_VPROC1_DBG0, MT6315_VPROC1_DBG4,
+                            MT6359_VSRAM_PROC1_ELR, MT6359_VSRAM_PROC1_MON, MT6359_VSRAM_PROC1_VOSEL, MT6359_VSRAM_PROC1_TRK0, t->v1, t->s1, -1);
+        rc2 = cpu_rail_ramp(MT6315_VPROC2_SLAVE, MT6315_VPROC2_ELR, MT6315_VPROC2_DBG0, MT6315_VPROC2_DBG4,
+                            MT6359_VSRAM_PROC2_ELR, MT6359_VSRAM_PROC2_MON, MT6359_VSRAM_PROC2_VOSEL, MT6359_VSRAM_PROC2_TRK0, t->v2, t->s2, -1);
+        g_cpu_tier_cur = target;
+    }
+    printf("YN:cpu tier=%d bl=%u ll=%u T=%d rc=%d/%d\n", target, t->bl_mhz, t->ll_mhz, temp_decic, rc1, rc2);
+}
+void yukino_cpu_dvfs_tick(int display_off, int temp_decic) {
+    if (chopin_is_qemu || !g_apmixed_va || !g_spmi_va) return;
+    if (display_off >= 0) __atomic_store_n(&g_cpu_last_disp_off, display_off ? 1 : 0, __ATOMIC_RELEASE);
+    if (temp_decic > 0)   __atomic_store_n(&g_cpu_last_temp, temp_decic, __ATOMIC_RELEASE);
+    if (__atomic_exchange_n(&g_cpu_dvfs_lock, 1, __ATOMIC_ACQUIRE)) return;
+    int off = __atomic_load_n(&g_cpu_last_disp_off, __ATOMIC_ACQUIRE);
+    int temp = __atomic_load_n(&g_cpu_last_temp, __ATOMIC_ACQUIRE);
+    uint64_t now = cnt_now(), bu = __atomic_load_n(&g_cpu_boost_until, __ATOMIC_ACQUIRE);
+    if (temp >= 455) g_cpu_thermal_active = 1;
+    else if (temp <= 435) g_cpu_thermal_active = 0;
+    int target = off ? 0 : g_cpu_thermal_active ? 1 : (now < bu && temp < 445) ? 3 : 2;
+    cpu_dvfs_apply_locked(target, temp);
+    __atomic_store_n(&g_cpu_dvfs_lock, 0, __ATOMIC_RELEASE);
+}
+void yukino_cpu_boost_hint(void) {
+    if (chopin_is_qemu || !g_apmixed_va || !g_spmi_va) return;
+    __atomic_store_n(&g_cpu_boost_until, cnt_now() + us_to_ticks(4000000U), __ATOMIC_RELEASE);
+    if (g_cpu_tier_cur != 3 && !__atomic_load_n(&g_cpu_last_disp_off, __ATOMIC_ACQUIRE) && !g_cpu_thermal_active)
+        yukino_cpu_dvfs_tick(-1, -1);
 }
 
 #if defined(__clang__)

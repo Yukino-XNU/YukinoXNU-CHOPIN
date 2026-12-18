@@ -44,7 +44,7 @@ extern ppnum_t pmap_find_phys(pmap_t, addr64_t);
 #define USB_CONSOLE_RING_SIZE   (64U << 10)
 #define USB_EP0_DIAG_LIMIT      16U
 #define USB_EP0_ACTIVE_POLL_US  125U
-#define USB_EP0_IDLE_POLL_US    1000U
+#define USB_EP0_IDLE_POLL_US    15000U
 
 static char *usb_console_ring;
 static uint64_t usb_console_total;
@@ -1566,11 +1566,11 @@ usb_log_thread(__unused void *arg, __unused wait_result_t wr_unused)
 			lck_mtx_unlock(&usb_control_lock);
 			if (run_diags)
 				chopin_run_stage4_diags();
-			usb_sleep_us(rx_got ? 500U : 10000U);
+			usb_sleep_us(rx_got ? 500U : 25000U);
 			continue;
 		}
 		lck_mtx_unlock(&usb_control_lock);
-		usb_sleep_us(10000U);
+		usb_sleep_us(50000U);
 	}
 }
 
