@@ -9,6 +9,7 @@
 #pragma clang attribute push(__attribute__((minsize)), apply_to = function)
 extern "C" int yukino_psci_system(int);
 extern "C" int chopin_rtc_read_utc(long long *utc_out, int raw_out[6]);
+extern "C" int chopin_rtc_write_utc(long long utc, int raw_out[6]);
 
 class YukinoPlatformExpert : public IODTPlatformExpert {
     OSDeclareDefaultStructors(YukinoPlatformExpert);
@@ -19,6 +20,7 @@ public:
     const char *excludeList(void) APPLE_KEXT_OVERRIDE;
     int haltRestart(unsigned int type) APPLE_KEXT_OVERRIDE;
     long getGMTTimeOfDay(void) APPLE_KEXT_OVERRIDE;
+    void setGMTTimeOfDay(long secs) APPLE_KEXT_OVERRIDE;
     static void restartTest(void *,wait_result_t);
 };
 
@@ -138,5 +140,20 @@ long YukinoPlatformExpert::getGMTTimeOfDay(void)
     snprintf(chopin_rtc_boot_log,sizeof(chopin_rtc_boot_log),"YN:rtc hw %d %s %lld",rc,rs,(long long)ret);
     IOLog("%s\n",chopin_rtc_boot_log);
     return ret;
+}
+
+void YukinoPlatformExpert::setGMTTimeOfDay(long secs)
+{
+    if (chopin_is_qemu || secs <= 0) return;
+    long long cur_utc = 0;
+    int cur_rc = chopin_rtc_read_utc(&cur_utc, NULL);
+    long long diff = (cur_rc == 0) ? ((long long)secs - cur_utc) : 999999LL;
+    if (diff < 0) diff = -diff;
+    if (cur_rc == 0 && diff < 2) return;
+    int r[6] = {0};
+    char rs[20];
+    int rc = chopin_rtc_write_utc((long long)secs, r);
+    chopin_fmt_d(r, rs);
+    printf("YN:rtcw %d %s %ld\n", rc, rs, secs);
 }
 #pragma clang attribute pop

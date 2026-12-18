@@ -17,6 +17,7 @@ YukinoXNU porting source tree for CHOPIN (Redmi Note 10 Pro 5G / POCO X3 GT, Med
 - Virtual Audio HAL (`PearlAudio`) and `BlueTool` XPC shim
 - Sandbox container path lookup (`__mac_syscall("Sandbox", 4, ...)`), fixing PlugInKit system extension crashes and Screen Time widget data display
 - Sandbox `Application Support` mutation guard (`mpo_vnode_check_unlink` / `mpo_vnode_check_rename_from`), preventing `PosterBoard` boot cleanup from deleting `com.apple.remotemanagementd` and `videosubscriptionsd` and fixing post-reboot Settings → Screen Time crashes
+- MT6359P PMIC hardware RTC write-back (`YukinoPlatformExpert::setGMTTimeOfDay` → `RTC_WRTGR`), persisting NTP-synced UTC time across reboots so `chronod` and Today View widgets render immediately on cold boot
 
 ## Work in Progress
 

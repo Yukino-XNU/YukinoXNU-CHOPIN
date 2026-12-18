@@ -180,8 +180,11 @@ int yukino_pwrap_write16(lk_u32 addr, lk_u16 val)
     return rc;
 }
 
-/* MT6359P PMIC RTC (base 0x0580, RTC_MIN_YEAR=1968, Android UTC convention).
- * Phase 1: strictly read-only; never writes RTC_WRTGR or any RTC register. */
+/* MT6359P PMIC RTC (base 0x0588, TC_SEC=0x0592..TC_YEA=0x059E, WRTGR=0x05C2,
+ * RTC_MIN_YEAR=1968, Android UTC convention). */
+#define MT6359_RTC_BBPU       0x0588U
+#define MT6359_RTC_BBPU_CBUSY 0x0040U
+#define MT6359_RTC_WRTGR      0x05C2U
 static long long chopin_rtc_civil_to_utc(int year, int mon, int mday, int hour, int min, int sec)
 {
     if (year < 1970 || year > 2095 || mon < 1 || mon > 12) return -1;
@@ -231,6 +234,69 @@ int chopin_rtc_read_utc(long long *utc_out, int raw_out[6])
     long long utc = chopin_rtc_civil_to_utc(y, m, d, h, n, s);
     if (utc <= 0) return -3;
     *utc_out = utc;
+    return 0;
+}
+
+static int chopin_rtc_utc_to_civil(long long utc, int out[7])
+{
+    if (utc < 0) return -1;
+    long long days = utc / 86400LL;
+    long long rem = utc % 86400LL;
+    int hour = (int)(rem / 3600LL);
+    int min  = (int)((rem % 3600LL) / 60LL);
+    int sec  = (int)(rem % 60LL);
+    int dow  = (int)((days + 4LL) % 7LL) + 1;
+    long long z = days + 719468LL;
+    long long era = (z >= 0 ? z : z - 146096LL) / 146097LL;
+    long long doe = z - era * 146097LL;
+    long long yoe = (doe - doe / 1460LL + doe / 36524LL - doe / 146096LL) / 365LL;
+    long long y = yoe + era * 400LL;
+    long long doy = doe - (365LL * yoe + yoe / 4LL - yoe / 100LL);
+    long long mp = (5LL * doy + 2LL) / 153LL;
+    int mday = (int)(doy - (153LL * mp + 2LL) / 5LL + 1LL);
+    int mon  = (int)(mp + (mp < 10LL ? 3LL : -9LL));
+    int year = (int)(y + (mon <= 2 ? 1LL : 0LL));
+    if (year < 1970 || year > 2095) return -1;
+    out[0] = year; out[1] = mon; out[2] = mday;
+    out[3] = hour; out[4] = min; out[5] = sec;
+    out[6] = dow;
+    return 0;
+}
+
+static int chopin_rtc_wait_ready(void)
+{
+    lk_u16 bbpu = 0;
+    for (int i = 0; i < 500; ++i) {
+        if (yukino_pwrap_read16(MT6359_RTC_BBPU, &bbpu) != 0)
+            return -1;
+        if ((bbpu & MT6359_RTC_BBPU_CBUSY) == 0U)
+            return 0;
+        IOSleep(1);
+    }
+    return -2;
+}
+
+int chopin_rtc_write_utc(long long utc, int raw_out[6])
+{
+    int d[7] = {0};
+    if (chopin_rtc_utc_to_civil(utc, d) != 0) return -3;
+    if (raw_out) {
+        for (int i = 0; i < 6; ++i) raw_out[i] = d[i];
+    }
+    int rc = chopin_rtc_wait_ready();
+    if (rc != 0) return rc;
+    if (yukino_pwrap_write16(0x0592U, (lk_u16)(d[5] & 0x3FU)) ||
+        yukino_pwrap_write16(0x0594U, (lk_u16)(d[4] & 0x3FU)) ||
+        yukino_pwrap_write16(0x0596U, (lk_u16)(d[3] & 0x1FU)) ||
+        yukino_pwrap_write16(0x0598U, (lk_u16)(d[2] & 0x1FU)) ||
+        yukino_pwrap_write16(0x059AU, (lk_u16)(d[6] & 0x07U)) ||
+        yukino_pwrap_write16(0x059CU, (lk_u16)(d[1] & 0x0FU)) ||
+        yukino_pwrap_write16(0x059EU, (lk_u16)((d[0] - 1968) & 0x7FU)))
+        return -4;
+    if (yukino_pwrap_write16(MT6359_RTC_WRTGR, 1U) != 0)
+        return -5;
+    rc = chopin_rtc_wait_ready();
+    if (rc != 0) return rc - 10;
     return 0;
 }
 
