@@ -1,0 +1,43 @@
+# YukinoXNU-CHOPIN
+
+[简体中文](README.md) | **English**
+
+YukinoXNU porting source tree for CHOPIN (Redmi Note 10 Pro 5G / POCO X3 GT, MediaTek MT6893 / Dimensity 1100). This repository contains only source code, patches, and build scripts; it **does not** include stock partition backups, IMG/ELF/BIN artifacts, test archives, or device-private data.
+
+## Current Status (Verified on Real Hardware)
+
+- LK boot, GIC / PSCI / WDT / Entropy / UFS storage, and HFS+ root filesystem mount
+- XNU kernel boot to iOS SpringBoard desktop
+- Display output and touch input driver
+- Mali-G77 MC9 GPU driver bring-up and userland rendering bridge
+- MT6360 charging management and battery telemetry
+- Persistent AKS keychain across reboots (retains Wi-Fi credentials, etc.)
+- 2.4GHz / 5GHz Wi-Fi connectivity, internet access, and auto-join on boot
+- MT6635 Bluetooth stack, Skywalk audio pipe, AirPods auto-reconnect, and Bluetooth A2DP audio output
+- Virtual Audio HAL (`PearlAudio`) and `BlueTool` XPC shim
+
+## Work in Progress
+
+- GPU rendering smoothness and frame-time optimization
+- On-device physical speaker and microphone hardware audio drivers
+- Power button / backlight control and USB communication improvements
+
+## Repository Layout
+
+- `application/`: LK source (boot menu, XNU loader, framebuffer, networking, power, storage, and platform services)
+- `platform/mediatek/MT6893/`: MT6893 / CHOPIN platform support (display, touch, UFS, I2C, Mali, ConnSys Wi-Fi/Bluetooth)
+- `devices/mediatek/xiaomi-chopin/`: CHOPIN device configuration, XNU device patches, and userland shims (`userland/`)
+- `platform/common/xnu/8796/`: Common XNU patch series applied during build
+- `build/`: LK / XNU / boot image build scripts (toolchain excluded)
+
+## Building
+
+Provide XNU upstream and the required toolchain separately; this repository does not include `xnu/upstream`, `build/tools`, or any prebuilt binaries. Refer to `build/xnu-linux.py` and `build/pack-xnu.py` for the build flow.
+
+## Verification Scope
+
+Real-device status is grounded in live hardware logs and on-device verification. Automated flashing and unapproved force pushes are prohibited.
+
+## Maintainer
+
+- [@JIMXSL](https://github.com/JIMXSL) (YukinoXNU-CHOPIN)

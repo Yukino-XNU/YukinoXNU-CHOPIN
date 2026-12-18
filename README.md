@@ -1,8 +1,8 @@
 # YukinoXNU-CHOPIN
 
-CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）上的
-YukinoXNU 移植开发源码。仓库只包含源码、补丁与构建脚本；**不包含**原厂分区备份、
-IMG/ELF/BIN、实验归档或设备私有信息。
+**简体中文** | [English](README_EN.md)
+
+CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）上的 YukinoXNU 移植开发源码。仓库只包含源码、补丁与构建脚本；**不包含**原厂分区备份、IMG/ELF/BIN、实验归档或设备私有信息。
 
 ## 当前进展（真机已验证）
 
@@ -32,8 +32,7 @@ IMG/ELF/BIN、实验归档或设备私有信息。
 
 ## 构建
 
-需要自行准备 XNU upstream 与工具链；本仓库不包含 `xnu/upstream`、`build/tools` 或任何
-预编译产物。参考 `build/xnu-linux.py`、`build/pack-xnu.py` 执行构建。
+需要自行准备 XNU upstream 与工具链；本仓库不包含 `xnu/upstream`、`build/tools` 或任何预编译产物。参考 `build/xnu-linux.py`、`build/pack-xnu.py` 执行构建。
 
 ## 验证边界
 
