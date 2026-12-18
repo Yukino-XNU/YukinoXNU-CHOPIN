@@ -1,0 +1,26 @@
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -575,6 +575,23 @@
+ 
+ 	mov x20, x0
+ 	mov x21, #0
++
++	/* EARLY_XNU_MARKER: first XNU instruction marker before drivers/VC. */
++	ldr x1, [x20, #40]
++	cbz x1, Lexnu_marker_done
++	ldr w2, [x20, #56]
++	cbz w2, Lexnu_marker_done
++	mov w4, #100
++	mul w2, w2, w4
++	add x1, x1, x2
++	mov w3, #0x00ff00ff
++	mov w4, #64
++Lexnu_marker_loop:
++	str w3, [x1], #4
++	subs w4, w4, #1
++	b.ne Lexnu_marker_loop
++	dsb sy
++Lexnu_marker_done:
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+ 	yukino_trace_mark 1
+ #endif

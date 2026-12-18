@@ -1,0 +1,31 @@
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -105,6 +105,7 @@
+ 
+ bsd/dev/memdev.c			standard
+ bsd/dev/yukino_storage.c			standard
++bsd/dev/yukino_sample.c			standard
+ bsd/dev/mem.c				standard
+ bsd/dev/munge.c 			optional config_requires_u32_munging
+ bsd/dev/unix_startup.c			standard
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -699,6 +699,8 @@
+ 	yukino_hfs_register();
+ 	extern void yukino_storage_probe(void);
+ 	yukino_storage_probe();
++	extern void yukino_sample_start(void);
++	yukino_sample_start();
+ #endif
+ 
+ #if CONFIG_PROC_UUID_POLICY
+--- a/osfmk/conf/files
++++ b/osfmk/conf/files
+@@ -124,6 +124,7 @@
+ osfmk/kern/ecc_logging.c			optional config_ecc_logging
+ osfmk/kern/energy_perf.c		standard
+ osfmk/kern/exception.c		standard
++osfmk/kern/yukino_task_sample.c		standard
+ osfmk/kern/extmod_statistics.c		standard
+ osfmk/kern/host.c			standard
+ osfmk/kern/host_notify.c		standard

@@ -1,0 +1,54 @@
+{
+  "repository": "https://github.com/Corot-Development/android_vendor_xiaomi_corot",
+  "commit": "10aaef8fed2367e474d07c08ecd6516608a802e1",
+  "files": [
+    {
+      "path": "proprietary/vendor/firmware/WIFI_RAM_CODE_MT6639_1u_1.bin",
+      "filename": "WIFI_RAM_CODE_MT6639_1u_1.bin",
+      "size": 1596884,
+      "git_blob": "9f29268ce4935d5b59c77325037027eb0866664e",
+      "sha256": "22516496603fcb6323319e3d8fc4292f3bca63bd1cdeeaab79ff229b2a69e220",
+      "url": "https://raw.githubusercontent.com/Corot-Development/android_vendor_xiaomi_corot/10aaef8fed2367e474d07c08ecd6516608a802e1/proprietary/vendor/firmware/WIFI_RAM_CODE_MT6639_1u_1.bin",
+      "type": 1
+    },
+    {
+      "path": "proprietary/vendor/firmware/WIFI_MT6639_PATCH_MCU_1u_1_hdr.bin",
+      "filename": "WIFI_MT6639_PATCH_MCU_1u_1_hdr.bin",
+      "size": 327200,
+      "git_blob": "80f2b89249503431a4966296f2a8af2be34d99aa",
+      "sha256": "b75023b8aff806375513636b24ef704bc3ba61a6ed02f83bf756f91abb2f1d71",
+      "url": "https://raw.githubusercontent.com/Corot-Development/android_vendor_xiaomi_corot/10aaef8fed2367e474d07c08ecd6516608a802e1/proprietary/vendor/firmware/WIFI_MT6639_PATCH_MCU_1u_1_hdr.bin",
+      "type": 2
+    },
+    {
+      "path": "proprietary/vendor/etc/wifi/nvram/wfnv_desc_map_6639.bin",
+      "filename": "wfnv_desc_map_6639.bin",
+      "size": 21468,
+      "git_blob": "6f17d8bfa109a374f33c28e43cb82e45df62f696",
+      "sha256": "c481cd749d893bdbfe3d13e2169b4094225ef6f370ebd904e2b253c9b77a7ace",
+      "url": "https://raw.githubusercontent.com/Corot-Development/android_vendor_xiaomi_corot/10aaef8fed2367e474d07c08ecd6516608a802e1/proprietary/vendor/etc/wifi/nvram/wfnv_desc_map_6639.bin",
+      "type": 3
+    },
+    {
+      "path": "proprietary/vendor/etc/wifi/nvram/wfnv_desc_data_6639.bin",
+      "filename": "wfnv_desc_data_6639.bin",
+      "size": 370924,
+      "git_blob": "df8ad90b32030778c6d839662dfc6e08502a185f",
+      "sha256": "458edb52435f72b4e4d83ce0a0c6d151b49f411fac2b46c7da865802da42c89e",
+      "url": "https://raw.githubusercontent.com/Corot-Development/android_vendor_xiaomi_corot/10aaef8fed2367e474d07c08ecd6516608a802e1/proprietary/vendor/etc/wifi/nvram/wfnv_desc_data_6639.bin",
+      "type": 4
+    },
+    {
+      "path": "proprietary/vendor/firmware/wifi.cfg",
+      "filename": "wifi.cfg",
+      "size": 1486,
+      "git_blob": "4f2384a35d72cae1cb667e2c5cca592bc9342f84",
+      "sha256": "1a066b13d7dd791986b2dca478fc7b86bab46e8ef0fb255d963541f2ad82cfaf",
+      "url": "https://raw.githubusercontent.com/Corot-Development/android_vendor_xiaomi_corot/10aaef8fed2367e474d07c08ecd6516608a802e1/proprietary/vendor/firmware/wifi.cfg",
+      "type": 5
+    }
+  ],
+  "hardware_variant_verified": false,
+  "redistributed_in_source_repo": false,
+  "variant": "MT6639_1u_1"
+}

@@ -1,0 +1,114 @@
+--- a/bsd/kern/mach_loader.c
++++ b/bsd/kern/mach_loader.c
+@@ -37,6 +37,9 @@
+  *	Started.
+  */
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <pexpert/pexpert.h>
++#endif
+ #include <sys/param.h>
+ #include <sys/vnode_internal.h>
+ #include <sys/uio.h>
+@@ -137,6 +140,19 @@
+ /*
+  * Prototypes of static functions.
+  */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++static boolean_t
++yukino_signature_enforced(void)
++{
++	int test_init = 0;
++	/* Require real native signature validation in the explicit test profile. */
++	return (PE_parse_boot_argn("yukino-test-init", &test_init, sizeof(test_init)) && test_init) ||
++	       cs_process_global_enforcement();
++}
++#else
++#define yukino_signature_enforced cs_process_global_enforcement
++#endif
++
+ static load_return_t
+ parse_machfile(
+ 	struct vnode            *vp,
+@@ -529,7 +545,7 @@
+ 	 * flag (CS_ENFORCEMENT) is not set yet, but we can use the
+ 	 * global flag.
+ 	 */
+-	if (!cs_process_global_enforcement() && (header->flags & MH_ALLOW_STACK_EXECUTION)) {
++	if (!yukino_signature_enforced() && (header->flags & MH_ALLOW_STACK_EXECUTION)) {
+ 		vm_map_disable_NX(map);
+ 		// TODO: Message Trace or log that this is happening
+ 	}
+@@ -864,7 +880,13 @@
+ 		} else {
+ 			/* Check properties of static executables (disallowed except for development) */
+ #if !(DEVELOPMENT || DEBUG)
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++			int test_init = 0;
++			if (!PE_parse_boot_argn("yukino-test-init", &test_init, sizeof(test_init)) || !test_init)
++				return LOAD_FAILURE;
++#else
+ 			return LOAD_FAILURE;
++#endif
+ #endif
+ 		}
+ 		break;
+@@ -1296,7 +1318,7 @@
+ 					/*
+ 					 * Allow injections to be ignored on devices w/o enforcement enabled
+ 					 */
+-					if (!cs_process_global_enforcement()) {
++					if (!yukino_signature_enforced()) {
+ 						ret = LOAD_SUCCESS; /* ignore error */
+ 					}
+ 				} else {
+@@ -1327,7 +1349,7 @@
+ 								printf("CODE SIGNING: %s[%d]: invalid initial page at offset %lld validated:%d tainted:%d csflags:0x%x\n",
+ 								    vp->v_name, proc_getpid(p), (long long)(file_offset + off), valid, tainted, result->csflags);
+ 							}
+-							if (cs_process_global_enforcement() ||
++							if (yukino_signature_enforced() ||
+ 							    (result->csflags & (CS_HARD | CS_KILL | CS_ENFORCEMENT))) {
+ 								ret = LOAD_FAILURE;
+ 							}
+@@ -1454,7 +1476,7 @@
+ 	}
+ 
+ 	if (ret == LOAD_SUCCESS) {
+-		if (!got_code_signatures && cs_process_global_enforcement()) {
++		if (!got_code_signatures && yukino_signature_enforced()) {
+ 			ret = LOAD_FAILURE;
+ 		}
+ 
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -36,6 +36,9 @@
+  *
+  */
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <pexpert/pexpert.h>
++#endif
+ #include <sys/types.h>
+ #include <sys/param.h>
+ #include <sys/systm.h>
+@@ -4297,6 +4300,19 @@
+ {
+ 	kern_return_t ret = KERN_NOT_SUPPORTED;
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG) && !CODE_SIGNING_MONITOR
++	if (amfi == NULL) {
++		int test_init = 0;
++		/* No entitlements service: accept only the explicit ad-hoc test profile.
++		 * The native CodeDirectory parser and page hash checks remain active.
++		 * No Apple trust or entitlement context is synthesized. */
++		if (!PE_parse_boot_argn("yukino-test-init", &test_init, sizeof(test_init)) || !test_init ||
++		    !(cs_blob->csb_flags & CS_ADHOC) || cs_blob->csb_entitlements ||
++		    cs_blob->csb_entitlements_blob || cs_blob->csb_der_entitlements_blob) return EPERM;
++		return 0;
++	}
++#endif
++
+ #if CODE_SIGNING_MONITOR
+ 	CEQueryContext_t ce_ctx = NULL;
+ 	const char *signing_id = NULL;

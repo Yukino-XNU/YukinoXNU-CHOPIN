@@ -1,0 +1,44 @@
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -1503,6 +1503,9 @@
+ 	if (task == kernel_task || entitlement == NULL || value == NULL) {
+ 		return false;
+ 	}
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	if (amfi == NULL) return false;
++#endif
+ 	proc_t proc = (proc_t)get_bsdtask_info(task);
+ 
+ 	kern_return_t ret = amfi->OSEntitlements.queryEntitlementStringWithProc(
+@@ -1534,6 +1537,9 @@
+ 	if (task == kernel_task || entitlement == NULL) {
+ 		return false;
+ 	}
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	if (amfi == NULL) return false;
++#endif
+ 	proc_t proc = (proc_t)get_bsdtask_info(task);
+ 
+ 	kern_return_t ret = amfi->OSEntitlements.queryEntitlementBooleanWithProc(
+@@ -1567,6 +1573,9 @@
+ 	if (task == kernel_task || entitlement == NULL) {
+ 		return NULL;
+ 	}
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	if (amfi == NULL) return NULL;
++#endif
+ 	proc_t proc = (proc_t)get_bsdtask_info(task);
+ 
+ 	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -1502,6 +1502,9 @@
+ 	if (task == kernel_task || entitlement == NULL) {
+ 		return NULL;
+ 	}
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	if (amfi == NULL) return NULL;
++#endif
+ 	proc_t proc = (proc_t)get_bsdtask_info(task);
+ 
+ 	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(

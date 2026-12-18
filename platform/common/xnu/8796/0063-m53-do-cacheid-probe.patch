@@ -1,0 +1,13 @@
+--- a/osfmk/arm/cpuid.c	2026-11-27 01:58:56.066636901 +0800
++++ b/osfmk/arm/cpuid.c	2026-11-27 01:58:56.107646618 +0800
+@@ -296,6 +296,10 @@
+ 	 * Skip this if some other core of the same type has already parsed them.
+ 	 */
+ 	cluster_type_t cluster_type = ml_get_topology_info()->cpus[ml_get_cpu_number_local()].cluster_type;
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x57); /* M53: topology/cluster_type done, before CLIDR */
++#endif
+ 	uint8_t prev_cpuid_cache_info_bitmap = os_atomic_or_orig(&cpuid_cache_info_bitmap,
+ 	    (uint8_t)(1 << cluster_type), acq_rel);
+ 	if (prev_cpuid_cache_info_bitmap & (1 << cluster_type)) {

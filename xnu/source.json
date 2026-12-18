@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/apple-oss-distributions/xnu.git",
+  "tag": "xnu-8796.141.3",
+  "commit": "1b191cb58250d0705d8a51287127505aa4bc0789",
+  "directory": "xnu/upstream",
+  "boot_args_revision": 2,
+  "boot_args_version": 2,
+  "architecture": "arm64",
+  "page_size": 16384
+}

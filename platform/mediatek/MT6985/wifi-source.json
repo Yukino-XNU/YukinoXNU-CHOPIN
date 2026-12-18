@@ -1,0 +1,44 @@
+{
+  "repository": "https://github.com/MiCode/MTK_kernel_modules",
+  "branch": "corot-t-oss",
+  "commit": "1fb25f64f2f95bdc6d72289fde204318b1557356",
+  "directories": [
+    "connectivity/wlan/core/gen4-mt79xx",
+    "connectivity/conninfra",
+    "connectivity/connfem"
+  ],
+  "files": {
+    "connectivity/wlan/core/gen4-mt79xx/chips/mt6639/mt6639.c": "55bd873463890cec7abd1d29f4a467b921da6345f5028ebd8ec1974f2560541e",
+    "connectivity/wlan/core/gen4-mt79xx/include/chips/mt6639.h": "6ba10e130afd6a5e605fd8ef33cca24bb3eb023cbec568602be6de2a67cd8ea2",
+    "connectivity/wlan/core/gen4-mt79xx/chips/common/fw_dl.c": "f2734d2cd329bfff478d7e1b50eb694d76effdb04069360edc31a07d4adaea62",
+    "connectivity/wlan/core/gen4-mt79xx/include/chips/fw_dl.h": "6aa612fa2d962c4ef0ed6cab2d0a3a98ee2a5feaafbafb81d415788e6b12c5fe",
+    "connectivity/wlan/core/gen4-mt79xx/os/linux/hif/pcie/pcie.c": "f706c8b34a4dff2a01dd849e9bb48e8426feee30cbed3542dc63641851eb7810",
+    "connectivity/conninfra/conn_drv/connv3/platform/mt6985/mt6985.c": "6212d57f30bf9f31471654226343f11b0cd3f13476157cc12d0afe60dda41000",
+    "connectivity/conninfra/conn_drv/connv3/platform/mt6985/mt6985_pmic.c": "38bf896bcc62e67562a70affb8c5b23c2f6ce6ea7781e88886ea3f26e3cf504a",
+    "connectivity/conninfra/conn_drv/connv3/platform/mt6985/mt6985_pinctrl.c": "2808c9daf93d270d174fd4c858e475c3969f92e3aaff803063145ae67291d5cd"
+  },
+  "chip": "MT6639",
+  "transport": "PCIe",
+  "runtime_enabled": true,
+  "ported": [
+    "bounded PCIe0 CFG/BAR/ATR and MT6985 power/clock sequence (physical corot verified)",
+    "corot warm shared-rail handover with persistent pin snapshots and rollback",
+    "production MT6639 static register mapping",
+    "Connac format2 RAM and V2 patch decoding and pinned firmware container",
+    "normal ROM remapping/crypto/ownership startup (physical corot verified)",
+    "checked init commands and full patch/RAM firmware startup (bbf4595 physical st109 rc0 boot1 sync3)",
+    "native pinned DMA32 queues with 128-byte RX recycling groups (physical TX953 RX12)",
+    "unified runtime capability query, bounded TLVs and persistent native IOService owner (hardware pending)"
+  ],
+  "remaining": [
+    "validate runtime unified capability query and persistent owner on physical corot",
+    "per-device calibration/MAC/regulatory validation and efuse/NVRAM buffer-mode setup",
+    "station scan/auth/association and keys",
+    "data RX/TX rings and ifnet packet input/output",
+    "IO80211/wifid user client and system Wi-Fi settings integration"
+  ],
+  "firmware_variant_verified": true,
+  "runtime_hardware_verified": false,
+  "networking_enabled": false,
+  "runtime_activation": "requires yukino-wifi-probe=1 and validated corot ADT"
+}

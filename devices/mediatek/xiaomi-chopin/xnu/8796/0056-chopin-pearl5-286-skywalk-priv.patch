@@ -1,0 +1,26 @@
+--- a/bsd/kern/yukino_amfi.c
++++ b/bsd/kern/yukino_amfi.c
+@@ -341,7 +341,22 @@
+ }
+ static int yukino_sandbox_privilege(kauth_cred_t cred __unused,int privilege)
+ {
+-    return privilege==PRIV_WORK_INTERVAL && csproc_get_platform_binary(current_proc()) ? 0:EPERM;
++    if (!csproc_get_platform_binary(current_proc()))
++        return EPERM;
++    switch (privilege) {
++    case PRIV_WORK_INTERVAL:
++    case PRIV_AUDIO_LATENCY:
++    case PRIV_SKYWALK_REGISTER_USER_PIPE:
++    case PRIV_SKYWALK_REGISTER_KERNEL_PIPE:
++    case PRIV_SKYWALK_REGISTER_NET_IF:
++    case PRIV_SKYWALK_REGISTER_FLOW_SWITCH:
++    case PRIV_SKYWALK_LOW_LATENCY_CHANNEL:
++    case PRIV_SKYWALK_OBSERVE_ALL:
++    case PRIV_SKYWALK_OBSERVE_STATS:
++        return 0;
++    default:
++        return EPERM;
++    }
+ }
+ static const struct mac_policy_ops yukino_sandbox_ops={
+     .mpo_policy_syscall=yukino_sandbox_call,.mpo_priv_grant=yukino_sandbox_privilege,

@@ -1,0 +1,44 @@
+# YukinoXNU-CHOPIN
+
+CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）上的
+YukinoXNU 移植开发源码。仓库只包含源码、补丁与构建脚本；**不包含**原厂分区备份、
+IMG/ELF/BIN、实验归档或设备私有信息。
+
+## 当前进展（真机已验证）
+
+- LK 引导、GIC / PSCI / WDT / Entropy / UFS 存储与 HFS+ 根文件系统挂载
+- XNU 内核启动至 iOS SpringBoard 桌面
+- 显示输出与触控驱动
+- Mali-G77 MC9 GPU 驱动接入与用户态渲染桥接
+- MT6360 充电管理与电池状态上报
+- AKS 钥匙串持久化（重启保留 Wi-Fi 配置等凭据）
+- 2.4GHz / 5GHz Wi-Fi 连接、上网与开机自动回连
+- MT6635 蓝牙协议栈、Skywalk 音频管道、AirPods 自动回连与蓝牙 A2DP 音频输出
+- 虚拟音频 HAL（`PearlAudio`）与 `BlueTool` XPC 适配层
+
+## 待继续完善
+
+- GPU 渲染流畅度与帧时间优化
+- 机身物理扬声器与麦克风硬件音频驱动
+- 电源键 / 背光调节与 USB 通信完善
+
+## 目录
+
+- `application/`：LK 源码（菜单、XNU 装载、framebuffer、网络、电源、存储与平台服务）
+- `platform/mediatek/MT6893/`：MT6893 / CHOPIN 平台适配（显示、触控、UFS、I2C、Mali、ConnSys Wi-Fi/蓝牙）
+- `devices/mediatek/xiaomi-chopin/`：CHOPIN 设备配置、XNU 设备补丁与用户态适配源码（`userland/`）
+- `platform/common/xnu/8796/`：XNU common 补丁系列（构建时叠加）
+- `build/`：LK / XNU / 镜像打包脚本（不含工具链）
+
+## 构建
+
+需要自行准备 XNU upstream 与工具链；本仓库不包含 `xnu/upstream`、`build/tools` 或任何
+预编译产物。参考 `build/xnu-linux.py`、`build/pack-xnu.py` 执行构建。
+
+## 验证边界
+
+真机测试以真实硬件日志与屏幕/外设实测为准；禁止自动刷写或 force push。
+
+## 维护者
+
+- [@JIMXSL](https://github.com/JIMXSL) (YukinoXNU-CHOPIN)

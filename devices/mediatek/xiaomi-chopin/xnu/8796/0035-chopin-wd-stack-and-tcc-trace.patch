@@ -1,0 +1,28 @@
+--- a/osfmk/kern/exception.c
++++ b/osfmk/kern/exception.c
+@@ -909,6 +909,11 @@
+ 	    uint64_t,uint64_t,uint64_t,unsigned,uint64_t,const char *,const char *,const char *,int);
+ 	yukino_ui_crash_ex(name,pid,exit_code,sig,code,subcode,slide,mh,pc,lr,far,
+ 	    reason_namespace,reason_code,reason_desc,bt_str,by_str,flags);
++	static unsigned cc_reports;
++	if (!is_fg && !strcmp(name, "CommCenter") &&
++	    __atomic_fetch_add(&cc_reports, 1, __ATOMIC_RELAXED) >= 4U) {
++		return false;
++	}
+ 	if (__atomic_fetch_add(&reports, 1, __ATOMIC_RELAXED) >= 64U && !is_fg) {
+ 		return false;
+ 	}
+--- a/bsd/kern/kern_sig.c
++++ b/bsd/kern/kern_sig.c
+@@ -1740,6 +1740,11 @@
+ 		if (n <= 16U) {
+ 			printf("YukinoXNU: ignored 0x8badf00d watchdog on %s[%d] from %s\n",
+ 			    target_proc->p_comm, target_pid, cur_proc ? cur_proc->p_comm : "?");
++			task_t target_task = proc_task(target_proc);
++			if (target_task != TASK_NULL) {
++				extern void yukino_watchdog_dump_main(const char *name, int pid, task_t task);
++				yukino_watchdog_dump_main(target_proc->p_comm, target_pid, target_task);
++			}
+ 		}
+ 		proc_rele(target_proc);
+ 		return 0;

@@ -1,0 +1,47 @@
+--- a/bsd/kern/yukino_amfi.c
++++ b/bsd/kern/yukino_amfi.c
+@@ -280,6 +280,27 @@
+ 	return 0;
+ }
+ 
++/* HFS bootstrap roots do not carry APFS/SIP flags. Admit only the same pinned
++ * CodeDirectories after native signature validation, with root ownership and
++ * native per-page verification still enforced by the shared-region path.
++ * This deliberately does not install an Apple trust-cache provider. */
++bool yukino_ios_pinned_shared_cache(vnode_t vp);
++bool
++yukino_ios_pinned_shared_cache(vnode_t vp)
++{
++	if (!yukino_ios_enabled() || !vp) return false;
++	mount_t mp = vnode_mount(vp);
++	struct cs_blob *blob = csvnode_get_blob(vp, 0);
++	if (!mp || !(vfs_flags(mp) & MNT_ROOTFS) || !blob ||
++	    (csblob_get_flags(blob) & (CS_VALID | CS_PLATFORM_BINARY)) !=
++	    (CS_VALID | CS_PLATFORM_BINARY)) return false;
++	const uint8_t *hash = csblob_get_cdhash(blob);
++	if (!hash) return false;
++	for (unsigned i = 0; i < sizeof(yukino_ios_boot_hashes)/CS_CDHASH_LEN; ++i)
++		if (!memcmp(hash, yukino_ios_boot_hashes[i], CS_CDHASH_LEN)) return true;
++	return false;
++}
++
+ static const struct mac_policy_ops yukino_amfi_mac_ops = {
+ 	.mpo_vnode_check_signature = yukino_amfi_vnode_check_signature,
+ };
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -2521,7 +2521,13 @@
+ 				goto done;
+ 			}
+ 
+-			if (!(va.va_flags & SF_RESTRICTED)) {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++			extern bool yukino_ios_pinned_shared_cache(vnode_t);
++			bool pinned_bootstrap = yukino_ios_pinned_shared_cache(srfmp->vp);
++#else
++			bool pinned_bootstrap = false;
++#endif
++			if (!(va.va_flags & SF_RESTRICTED) && !pinned_bootstrap) {
+ 				/*
+ 				 * CSR is not configured in CSR_ALLOW_UNRESTRICTED_FS mode, and
+ 				 * the shared cache file is NOT SIP-protected, so reject the

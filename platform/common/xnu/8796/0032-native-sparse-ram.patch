@@ -1,0 +1,108 @@
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -2575,6 +2575,45 @@
+ 
+ static unsigned int avail_page_count = 0;
+ static bool need_ram_ranges_init = true;
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++static uint64_t yukino_ram_ranges[160][2];
++static unsigned yukino_ram_count;
++static bool yukino_page_scan;
++
++static bool yukino_ram_owned(pmap_paddr_t address)
++{
++	if (!yukino_ram_count) return true;
++	for (unsigned i=0;i<yukino_ram_count;++i)
++		if (address>=yukino_ram_ranges[i][0] &&
++		    address-yukino_ram_ranges[i][0]<yukino_ram_ranges[i][1]) return true;
++	return false;
++}
++/* Keep ARM vm_page array indices physically contiguous: reserved pages get
++ * descriptors but are retired before fill/free, never put on a free queue. */
++void yukino_memory_begin_page_scan(void);
++void yukino_memory_begin_page_scan(void) { yukino_page_scan=true; }
++
++static void yukino_ram_init(void)
++{
++	DTEntry node;const void *value;unsigned bytes;
++	if (SecureDTLookupEntry(NULL,"/yukino-memory",&node)!=kSuccess) return;
++	if (SecureDTGetProperty(node,"usable-ranges",&value,&bytes)!=kSuccess ||
++	    !bytes || bytes%16 || bytes>sizeof(yukino_ram_ranges))
++		panic("YukinoXNU: invalid usable RAM ranges");
++	memcpy(yukino_ram_ranges,value,bytes);yukino_ram_count=bytes/16;
++	uint64_t previous=gPhysBase,total=0;
++	for(unsigned i=0;i<yukino_ram_count;++i){
++		uint64_t base=yukino_ram_ranges[i][0],size=yukino_ram_ranges[i][1];
++		if (!size || (base&PAGE_MASK) || (size&PAGE_MASK) || base<previous ||
++		    base<gPhysBase || base-gPhysBase>gPhysSize || size>gPhysSize-(base-gPhysBase))
++			panic("YukinoXNU: RAM range bounds/order failure");
++		previous=base+size;total+=size;
++	}
++	printf("YukinoXNU: RAM usable=%llu MiB span=%llu MiB ranges=%u\n",
++	    total>>20,(uint64_t)gPhysSize>>20,yukino_ram_count);
++}
++#endif
++
+ 
+ 
+ /**
+@@ -2586,6 +2625,9 @@
+ bool
+ pmap_is_bad_ram(__unused ppnum_t ppn)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	return !yukino_ram_owned(ptoa(ppn));
++#endif
+ 	return false;
+ }
+ 
+@@ -2607,6 +2649,9 @@
+ 	assert(first == (first & ~PAGE_MASK));
+ 	assert(end == (end & ~PAGE_MASK));
+ 	avail_page_count = atop(end - first);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_ram_init();
++#endif
+ 
+ 	need_ram_ranges_init = false;
+ }
+@@ -2649,7 +2694,12 @@
+ 		initialize_ram_ranges();
+ 	}
+ 
+-
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	/* Bootstrap steal allocators must never receive an excluded page. */
++	while (!yukino_page_scan && first_avail<avail_end && !yukino_ram_owned(first_avail)) {
++		first_avail+=PAGE_SIZE;assert(avail_page_count>0);--avail_page_count;
++	}
++#endif
+ 	if (first_avail != avail_end) {
+ 		*pnum = (ppnum_t)atop(first_avail);
+ 		first_avail += PAGE_SIZE;
+--- a/osfmk/vm/vm_resident.c
++++ b/osfmk/vm/vm_resident.c
+@@ -1535,6 +1535,10 @@
+ 
+ 	absolutetime_to_nanoseconds(mach_absolute_time(), &start_ns);
+ 	vm_pages_count = 0;
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_memory_begin_page_scan(void);
++	yukino_memory_begin_page_scan();
++#endif
+ 	for (i = 0; i < npages; i++) {
+ 		/* Did we run out of pages? */
+ 		if (!pmap_next_page(&phys_page)) {
+@@ -1567,6 +1571,12 @@
+ #endif
+ 		++vm_pages_count;
+ 		vm_page_init(&vm_pages[i], phys_page, FALSE);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++		if (pmap_is_bad_ram(phys_page)) {
++			vm_pages[i].vmp_error = TRUE;
++			continue;
++		}
++#endif
+ 		if (fill) {
+ 			fillPage(phys_page, fillval);
+ 		}

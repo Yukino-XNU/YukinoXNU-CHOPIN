@@ -1,0 +1,10 @@
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -125,6 +125,7 @@
+ libkern/yukino/display.c optional crypto
+ libkern/yukino/layout.c optional crypto
+ libkern/yukino/blit.c optional crypto
++libkern/yukino/block_cache.c		standard
+ libkern/crypto/corecrypto_rsa.c		    optional crypto
+ libkern/crypto/corecrypto_chacha20poly1305.c	optional	crypto
+ 

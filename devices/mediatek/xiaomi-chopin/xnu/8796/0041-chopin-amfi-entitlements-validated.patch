@@ -1,0 +1,11 @@
+--- a/bsd/kern/yukino_amfi.c
++++ b/bsd/kern/yukino_amfi.c
+@@ -266,7 +266,7 @@
+ 	    !(*cs_flags & CS_VALID) || !cs_blob->csb_cd) return EPERM;
+ 	mount_t mp = vnode_mount(vp);
+ 	if (mp == NULL || !(vfs_flags(mp) & MNT_ROOTFS)) return EPERM;
+-	*cs_flags |= CS_SIGNED | CS_PLATFORM_BINARY | CS_HARD | CS_KILL;
++	*cs_flags |= CS_SIGNED | CS_PLATFORM_BINARY | CS_HARD | CS_KILL | CS_ENTITLEMENTS_VALIDATED;
+ 	if (cs_blob != cs_blob->csb_ro_addr && cs_blob->csb_entitlements == NULL) {
+ 		void *xml = NULL;
+ 		size_t len = 0;

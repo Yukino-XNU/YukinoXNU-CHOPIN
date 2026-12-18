@@ -1,0 +1,35 @@
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -78,6 +78,9 @@
+ 
+ 
+ #include <sys/param.h>
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <pexpert/pexpert.h>
++#endif
+ #include <sys/systm.h>
+ #include <sys/proc_internal.h>
+ #include <sys/kauth.h>
+@@ -4459,6 +4462,22 @@
+ 					_err = VNOP_RENAME(fdvp, *fvpp, fcnp, tdvp, *tvpp, tcnp, ctx);
+ 				}
+ 			}
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++			/*
++			 * YukinoXNU bootstrap: HFS has no RENAME_SWAP, which Foundation's atomic
++			 * writes use (usermanagerd: "Failed to atomically swap writing
++			 * file: Operation not supported"). Swapping two regular files
++			 * on one volume is what exchangedata does: each name ends up
++			 * with the other file's data and attributes.
++			 */
++			int ios=0;
++			if (PE_parse_boot_argn("yukino-ios-userland",&ios,sizeof(ios)) && ios==1 &&
++			    (vfs_flags(vnode_mount(*fvpp)) & MNT_ROOTFS) && _err == ENOTSUP && flags == VFS_RENAME_SWAP && *tvpp != NULLVP &&
++			    vnode_isreg(*fvpp) && vnode_isreg(*tvpp) &&
++			    vnode_mount(*fvpp) == vnode_mount(*tvpp)) {
++				_err = VNOP_EXCHANGE(*fvpp, *tvpp, 0, ctx);
++			}
++#endif
+ 		} else {
+ 			_err = VNOP_RENAME(fdvp, *fvpp, fcnp, tdvp, *tvpp, tcnp, ctx);
+ 		}

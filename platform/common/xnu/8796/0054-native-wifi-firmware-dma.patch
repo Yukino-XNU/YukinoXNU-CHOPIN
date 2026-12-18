@@ -1,0 +1,8 @@
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -39,3 +39,5 @@
+ libkern/yukino/power.c optional iokitcpp
+ libkern/yukino/rom.c optional iokitcpp
+ libkern/yukino/command.c optional iokitcpp
++libkern/yukino/wfdma.c optional iokitcpp
++libkern/yukino/kernel_dma.c optional iokitcpp

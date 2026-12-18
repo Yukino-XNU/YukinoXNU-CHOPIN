@@ -1,0 +1,21 @@
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1878,12 +1878,17 @@
+ 		rtclock_intr(TRUE);
+ 		INTERRUPT_MASKED_DEBUG_END();
+ 	}
++	int spi_handled = 0;
++	if (intid != 27 && intid != 1) {
++		extern int yukino_gic_dispatch_spi(unsigned intid);
++		spi_handled = yukino_gic_dispatch_spi(intid);
++	}
+ 	if (intid != 1) {
+ 		__builtin_arm_dsb(DSB_SY);
+ 		__builtin_arm_wsr64("ICC_EOIR1_EL1", iar);
+ 		__builtin_arm_isb(ISB_SY);
+ 	}
+-	if (intid != 27 && intid != 1) {
++	if (intid != 27 && intid != 1 && !spi_handled) {
+ 		/* External IRQ/IPI dispatch is a separate platform service. Never call
+ 		 * an unregistered handler or misreport an unknown interrupt as timer. */
+ 		panic("YukinoXNU: unsupported Group1 INTID %u", intid);

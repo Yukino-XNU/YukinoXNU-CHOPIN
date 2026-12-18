@@ -1,0 +1,35 @@
+--- a/osfmk/arm/arm_init.c	2026-11-27 08:38:43.175147755 +0800
++++ b/osfmk/arm/arm_init.c	2026-11-27 08:38:43.222927357 +0800
+@@ -497,6 +497,10 @@
+ #endif
+ 
+ 	processor_bootstrap();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x5D); /* M58: processor_bootstrap done */
++#endif
+ 
+ 	if (PE_parse_boot_argn("maxmem", &maxmem, sizeof(maxmem))) {
+ 		xmaxmem = (uint64_t) maxmem * (1024 * 1024);
+@@ -505,6 +509,10 @@
+ 	} else {
+ 		xmaxmem = 0;
+ 	}
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x5E); /* M58: maxmem/hw.memsize resolved */
++#endif
+ 
+ #if SCHED_HYGIENE_DEBUG
+ 	{
+@@ -542,6 +550,10 @@
+ #if __ARM_PAN_AVAILABLE__
+ 	__builtin_arm_wsr("pan", 1);
+ #endif  /* __ARM_PAN_AVAILABLE__ */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x5F); /* M58: BP_RET/NMI/PAN done, before 0x0B */
++#endif
+ 
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+ 	yukino_trace_stage(11);

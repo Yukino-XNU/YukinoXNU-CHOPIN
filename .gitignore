@@ -1,0 +1,36 @@
+# Build outputs and caches
+out/
+build/tools/
+build/__pycache__/
+**/__pycache__/
+*.o
+*.d
+*.a
+*.log
+*.tmp
+*.part
+
+# Firmware / images / experiment artifacts (never publish)
+*.img
+*.elf
+*.bin
+*.rar
+*.zip
+*.7z
+*.iso
+*.ipsw
+*.tar
+*.gz
+archive/
+evidence/
+ipsw/
+xnu/upstream/
+*.consumed.json
+
+# Device backups and private data
+boot_a.img
+boot_b.img
+*.backup
+*.bak
+.gitauth/
+token.txt

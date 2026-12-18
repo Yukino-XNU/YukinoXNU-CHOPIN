@@ -1,0 +1,50 @@
+--- a/osfmk/kern/processor.c	2026-11-27 08:55:39.310967594 +0800
++++ b/osfmk/kern/processor.c	2026-11-27 08:55:39.396603326 +0800
+@@ -226,13 +226,25 @@
+ #endif
+ 
+ 	pset_init(&pset0, &pset_node0);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x60); /* M59: pset_init returned */
++#endif
+ 	queue_init(&tasks);
+ 	queue_init(&terminated_tasks);
+ 	queue_init(&threads);
+ 	queue_init(&terminated_threads);
+ 	queue_init(&corpse_tasks);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x61); /* M59: queue_init x5 returned */
++#endif
+ 
+ 	processor_init(master_processor, master_cpu, &pset0);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x62); /* M59: processor_init returned */
++#endif
+ }
+ 
+ /*
+@@ -284,6 +296,10 @@
+ 		    running_timer_funcs[i], processor);
+ 		running_timer_clear(processor, i);
+ 	}
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x63); /* M59: timer_call_setup loop returned */
++#endif
+ 	recount_processor_init(processor);
+ 	simple_lock_init(&processor->start_state_lock, 0);
+ 
+@@ -301,6 +317,10 @@
+ 	}
+ 	pset_unlock(pset);
+ 	splx(s);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x64); /* M59: pset_lock/bitmap section returned */
++#endif
+ 
+ 	simple_lock(&processor_list_lock, LCK_GRP_NULL);
+ 	if (processor_list == NULL) {

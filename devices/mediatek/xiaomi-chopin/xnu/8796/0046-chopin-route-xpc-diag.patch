@@ -1,0 +1,94 @@
+--- a/bsd/net/route.c
++++ b/bsd/net/route.c
+@@ -4721,3 +4721,64 @@
+         ;
+     }
+ }
++
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <netinet/in.h>
++#include <netinet6/in6_var.h>
++struct yukino_rt_info {
++	int found;
++	uint32_t flags;
++	char ifname[16];
++	uint32_t gw_ip;
++	uint32_t src_ip;
++	int gw_af;
++};
++void yukino_route_probe_v4(uint32_t dst_host_ip, struct yukino_rt_info *out);
++int yukino_route_has_default_v6(char *ifname_out, size_t cap);
++
++void
++yukino_route_probe_v4(uint32_t dst_host_ip, struct yukino_rt_info *out)
++{
++	if (!out) return;
++	bzero(out, sizeof(*out));
++	struct sockaddr_in dst;
++	bzero(&dst, sizeof(dst));
++	dst.sin_len = sizeof(dst);
++	dst.sin_family = AF_INET;
++	dst.sin_addr.s_addr = htonl(dst_host_ip);
++	struct rtentry *rt = rtalloc1_scoped((struct sockaddr *)&dst, 0, 0, IFSCOPE_NONE);
++	if (!rt) return;
++	RT_LOCK_SPIN(rt);
++	out->found = 1;
++	out->flags = rt->rt_flags;
++	if (rt->rt_ifp)
++		snprintf(out->ifname, sizeof(out->ifname), "%s%d", if_name(rt->rt_ifp), rt->rt_ifp->if_unit);
++	if (rt->rt_gateway) {
++		out->gw_af = rt->rt_gateway->sa_family;
++		if (out->gw_af == AF_INET)
++			out->gw_ip = ntohl(((struct sockaddr_in *)rt->rt_gateway)->sin_addr.s_addr);
++	}
++	if (rt->rt_ifa && rt->rt_ifa->ifa_addr && rt->rt_ifa->ifa_addr->sa_family == AF_INET)
++		out->src_ip = ntohl(((struct sockaddr_in *)rt->rt_ifa->ifa_addr)->sin_addr.s_addr);
++	RT_UNLOCK(rt);
++	rtfree(rt);
++}
++
++int
++yukino_route_has_default_v6(char *ifname_out, size_t cap)
++{
++	if (ifname_out && cap) ifname_out[0] = '\0';
++	struct sockaddr_in6 dst6;
++	bzero(&dst6, sizeof(dst6));
++	dst6.sin6_len = sizeof(dst6);
++	dst6.sin6_family = AF_INET6;
++	struct rtentry *rt = rtalloc1_scoped((struct sockaddr *)&dst6, 0, 0, IFSCOPE_NONE);
++	if (!rt) return 0;
++	RT_LOCK_SPIN(rt);
++	if (ifname_out && cap && rt->rt_ifp)
++		snprintf(ifname_out, cap, "%s%d", if_name(rt->rt_ifp), rt->rt_ifp->if_unit);
++	RT_UNLOCK(rt);
++	rtfree(rt);
++	return 1;
++}
++#endif
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1901,6 +1901,24 @@
+ 				    has_reason ? p->p_exit_reason->osr_code : 0ULL,
+ 				    exit_code, wsig, by_buf, desc != NULL ? desc : "(none)");
+ 			}
++			if (logged && is_cur && !strcmp(p->p_comm, "xpcproxy") &&
++			    p->p_argslen > 0 && p->p_argslen <= 4096) {
++				char ab[192];
++				size_t al = (size_t)p->p_argslen < sizeof(ab) ? (size_t)p->p_argslen : sizeof(ab) - 1;
++				if (copyin(p->user_stack - (user_addr_t)p->p_argslen, ab, al) == 0) {
++					ab[al] = '\0';
++					size_t i = 0;
++					while (i < al && ab[i]) ++i;
++					while (i < al && !ab[i]) ++i;
++					while (i < al && ab[i]) ++i;
++					while (i < al && !ab[i]) ++i;
++					if (i < al) {
++						for (size_t j = i; j < al && ab[j]; ++j)
++							if ((unsigned char)ab[j] < 32 || (unsigned char)ab[j] > 126) ab[j] = '?';
++						printf("YN:xpc pid=%d svc=%.48s\n", proc_getpid(p), ab + i);
++					}
++				}
++			}
+ 		}
+ 	}
+ #endif

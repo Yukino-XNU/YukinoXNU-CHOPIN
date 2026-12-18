@@ -1,0 +1,53 @@
+Physical-only bootstrap trace for sparse memory; retire it before the MMU.
+
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -753,6 +753,11 @@
+  *	TPIDRRO_EL0 - CPU number
+  */
+ common_start:
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	cbnz x21, 90f
++	yukino_trace_mark 0x40
++90:
++#endif
+ 
+ #if HAS_NEX_PG
+ 	mov x19, lr
+@@ -782,6 +787,11 @@
+ 	add		x0, x25, PGBYTES
+ 	and		x0, x0, #(TTBR_BADDR_MASK)
+ 	MSR_TTBR1_EL1_X0
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	cbnz x21, 90f
++	yukino_trace_mark 0x41
++90:
++#endif
+ 
+ 	// Set up MAIR attr0 for normal memory, attr1 for device memory
+ 	mov		x0, xzr
+@@ -867,6 +877,24 @@
+ 	PAC_INIT_KEY_STATE tmp=x0, tmp2=x1
+ #endif /* HAS_APPLE_PAC */
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	cbnz x21, 90f
++	yukino_trace_mark 0x42
++	/* Sparse-memory diagnostics are physical-only. Never call a retained
++	 * physical LK address after enabling translation, even on a fault. */
++	add x16, x20, #LK_XNU_TRACE_OFFSET
++	ldr x17, [x16]
++	MOV64 x16, LK_XNU_TRACE_MAGIC
++	cmp x16, x17
++	b.ne 90f
++	add x16, x20, #LK_XNU_TRACE_OFFSET
++	ldr x17, [x16, #24]
++	cmp x17, #LK_XNU_TRACE_PHYSICAL
++	b.ne 90f
++	str xzr, [x16, #8]
++	dsb sy
++90:
++#endif
+ 	// Enable caches, MMU, ROP and JOP
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+ 	MSR_SCTLR_EL1_X0

@@ -1,0 +1,112 @@
+--- a/pexpert/arm/pe_fiq.c
++++ b/pexpert/arm/pe_fiq.c
+@@ -12,7 +12,15 @@
+ #include <pexpert/arm64/board_config.h>
+ 
+ 
+-#if HAS_GIC_V3
++#if HAS_GIC_V3 && defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <lk/xnu_irq.h>
++
++void
++pe_init_fiq(void)
++{
++	yukino_gic_init();
++}
++#elif HAS_GIC_V3
+ #define GICR_WAKE_TIMEOUT_NS (1000000000ULL) // timeout for redistributor wakeup (default 1s)
+ MACHINE_TIMEOUT(gicr_wake_timeout_ns, "gicr-wake-timeout", GICR_WAKE_TIMEOUT_NS, MACHINE_TIMEOUT_UNIT_NSEC, NULL);
+ 
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1855,6 +1855,29 @@
+ #endif
+ 
+ 
++#if HAS_GIC_V3 && defined(YUKINO_EXPERIMENTAL_CLANG)
++	uint64_t iar = __builtin_arm_rsr64("ICC_IAR1_EL1");
++	uint32_t intid = iar & 0xffffff;
++	/* Special INTIDs are not acknowledged interrupts and must not be EOI'd. */
++	if (intid >= 1020 && intid <= 1023) {
++		return;
++	}
++	sleh_interrupt_handler_prologue(state, intid == 27 ? DBG_INTR_TYPE_TIMER : DBG_INTR_TYPE_OTHER);
++	if (intid == 27) {
++		cdp->cpu_decrementer = -1;
++		INTERRUPT_MASKED_DEBUG_START(rtclock_intr, DBG_INTR_TYPE_TIMER);
++		rtclock_intr(TRUE);
++		INTERRUPT_MASKED_DEBUG_END();
++	}
++	__builtin_arm_dsb(DSB_SY);
++	__builtin_arm_wsr64("ICC_EOIR1_EL1", iar);
++	__builtin_arm_isb(ISB_SY);
++	if (intid != 27) {
++		/* External IRQ/IPI dispatch is a separate platform service. Never call
++		 * an unregistered handler or misreport an unknown interrupt as timer. */
++		panic("YukinoXNU: unsupported Group1 INTID %u", intid);
++	}
++#else
+ 	sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_OTHER);
+ 
+ #if USE_APPLEARMSMP
+@@ -1867,6 +1890,8 @@
+ 	    cdp->interrupt_source);
+ #endif
+ 
++#endif /* native Group1 timer */
++
+ 	entropy_collect();
+ 
+ 
+@@ -1881,6 +1906,10 @@
+ void
+ sleh_fiq(arm_saved_state_t *state)
+ {
++#if HAS_GIC_V3 && defined(YUKINO_EXPERIMENTAL_CLANG)
++	(void)state;
++	panic("YukinoXNU: unexpected FIQ on native Group1 platform");
++#else
+ 	unsigned int type   = DBG_INTR_TYPE_UNKNOWN;
+ #if MACH_ASSERT
+ 	int preemption_level = sleh_get_preemption_level();
+@@ -1979,6 +2008,7 @@
+ 		panic("fiq type %u changed preemption level from %d to %d", type, preemption_level, sleh_get_preemption_level());
+ 	}
+ #endif
++#endif /* native Group1 timer */
+ }
+ 
+ void
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -737,6 +737,11 @@
+ #ifndef BCM2837
+ 	kernel_bootstrap_log("trust_cache_init");
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG) && defined(__arm64__)
++	extern void yukino_gic_selftest(void);
++	yukino_gic_selftest();
++#endif
++
+ 	/* Initialize the runtime for the trust cache interface */
+ 	trust_cache_runtime_init();
+ 
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -100,6 +100,8 @@
+ libkern/crypto/corecrypto_aesxts.c		optional crypto
+ libkern/crypto/corecrypto_rand.c		optional crypto
+ libkern/yukino/kernel_random.c		optional crypto
++libkern/yukino/affinity.c			optional crypto
++libkern/yukino/group1.c			optional crypto
+ libkern/yukino/random.c			optional crypto
+ libkern/yukino/seed.c			optional crypto
+ libkern/yukino/arm64.c			optional crypto
+--- a/osfmk/conf/files.arm64
++++ b/osfmk/conf/files.arm64
+@@ -102,3 +102,5 @@
+ osfmk/arm64/corecrypto/sha256_compress_arm64.s	standard
+ 
+ osfmk/arm/counter.c	standard
++
++osfmk/arm64/yukino_irq.c standard

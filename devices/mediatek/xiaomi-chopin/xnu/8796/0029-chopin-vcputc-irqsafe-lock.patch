@@ -1,0 +1,35 @@
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -102,6 +102,7 @@
+ #include <vm/pmap.h>
+ #include <vm/vm_kern.h>
+ #include <machine/machine_cpu.h>
++#include <machine/machine_routines.h>
+ 
+ #include <pexpert/pexpert.h>
+ 
+@@ -1252,7 +1253,11 @@
+ 	if(yukino_console_graphics_active() && !panic_active())return;
+ #endif
+ 	if (gc_initialized && gc_enabled) {
+-		VCPUTC_LOCK_LOCK();
++		boolean_t intr = ml_set_interrupts_enabled(FALSE);
++		bool locked = (!panic_active() && kernel_debugger_entry_count == 0);
++		if (locked) {
++			VCPUTC_LOCK_LOCK();
++		}
+ 		if (gc_enabled) {
+ 			gc_hide_cursor(gc_x, gc_y);
+ 			gc_putchar(c);
+@@ -1267,7 +1272,10 @@
+ #if SCHED_HYGIENE_DEBUG
+ 		abandon_preemption_disable_measurement();
+ #endif /* SCHED_HYGIENE_DEBUG */
+-		VCPUTC_LOCK_UNLOCK();
++		if (locked) {
++			VCPUTC_LOCK_UNLOCK();
++		}
++		ml_set_interrupts_enabled(intr);
+ 	}
+ }
+ 

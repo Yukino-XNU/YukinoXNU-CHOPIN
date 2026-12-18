@@ -1,0 +1,24 @@
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -28,3 +28,10 @@
+ libkern/yukino/i2c_mediatek.c optional iokitcpp
+ libkern/yukino/kernel_i2c.c optional iokitcpp
+ libkern/yukino/xnu_power.c optional iokitcpp
++libkern/yukino/kernel_wifi.cpp optional iokitcpp
++libkern/yukino/firmware.c optional iokitcpp
++libkern/yukino/bundle.c optional iokitcpp
++libkern/yukino/mt6639.c optional iokitcpp
++libkern/yukino/mediatek_gen3.c optional iokitcpp
++libkern/yukino/platform_pcie.c optional iokitcpp
++libkern/yukino/xnu_wifi.c optional iokitcpp
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -54,6 +54,8 @@
+     "     'IOMatchCategory' = YukinoHIDTouch; },"
+     "   { 'IOClass' = AppleSmartBattery; 'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = AppleSmartBattery; },"
++    "   { 'IOClass' = YukinoWiFiHardware; 'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = YukinoWiFiHardware; },"
+ #endif
+     "   {"
+     "     'IOClass'         = IOPanicPlatform;"

@@ -1,0 +1,88 @@
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -104,6 +104,7 @@
+ bsd/dev/random/randomdev.c		standard
+ 
+ bsd/dev/memdev.c			standard
++bsd/dev/yukino_storage.c			standard
+ bsd/dev/mem.c				standard
+ bsd/dev/munge.c 			optional config_requires_u32_munging
+ bsd/dev/unix_startup.c			standard
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -161,3 +161,9 @@
+ libkern/libclosure/libclosuredata.c optional config_blocks
+ 
+ libkern/compression/compression.c	standard
++
++libkern/yukino/block_io.c		standard
++libkern/yukino/block_gpt.c		standard
++libkern/yukino/virtio_block.c		standard
++libkern/yukino/ufs_host.c		standard
++libkern/yukino/ufs_scsi.c		standard
+--- a/libkern/conf/Makefile.template
++++ b/libkern/conf/Makefile.template
+@@ -220,3 +220,11 @@
+ 
+ include $(MakeInc_rule)
+ include $(MakeInc_dir)
++
++ifeq ($(CURRENT_MACHINE_CONFIG),VMAPPLE)
++block_io.o_CFLAGS_ADD += -mgeneral-regs-only
++block_gpt.o_CFLAGS_ADD += -mgeneral-regs-only
++virtio_block.o_CFLAGS_ADD += -mgeneral-regs-only
++ufs_host.o_CFLAGS_ADD += -mgeneral-regs-only
++ufs_scsi.o_CFLAGS_ADD += -mgeneral-regs-only
++endif
+--- a/bsd/conf/Makefile.template
++++ b/bsd/conf/Makefile.template
+@@ -608,3 +608,7 @@
+ 
+ include $(MakeInc_rule)
+ include $(MakeInc_dir)
++
++ifeq ($(CURRENT_MACHINE_CONFIG),VMAPPLE)
++yukino_storage.o_CFLAGS_ADD += -mgeneral-regs-only
++endif
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -697,6 +697,8 @@
+ #if YUKINO_HFS
+ 	extern void yukino_hfs_register(void);
+ 	yukino_hfs_register();
++	extern void yukino_storage_probe(void);
++	yukino_storage_probe();
+ #endif
+ 
+ #if CONFIG_PROC_UUID_POLICY
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -685,7 +685,7 @@
+ 	 * kexts. With no IOBSD-matching personalities there is nothing to wait
+ 	 * for; retain the original barrier for every other boot profile. */
+ 	bool builtin_ram_root = PE_parse_boot_argn("yukino-test-init", &test_init, sizeof(test_init)) && test_init &&
+-	    PE_parse_boot_argn("rd", ram_root, sizeof(ram_root)) && !strcmp(ram_root, "md0");
++	    PE_parse_boot_argn("rd", ram_root, sizeof(ram_root)) && (!strcmp(ram_root, "md0") || !strcmp(ram_root, "yukino0"));
+ 	if (!builtin_ram_root) {
+ #endif
+ 	// stall here for anyone matching on the IOBSD resource to finish (filesystems)
+@@ -782,6 +782,19 @@
+ //
+ //	Now check if we are trying to root on a memory device
+ //
++
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	if (!strcmp(rdBootVar,"yukino0")) {
++		extern int yukino_storage_rootdev(dev_t *);
++		OSSafeReleaseNULL(matching);
++		int error=yukino_storage_rootdev(root);
++		if (error) panic("YukinoXNU: block root unavailable: %d",error);
++		strlcpy(rootName,"yukino0",rootNameSize);
++		IOLog("BSD root: %s, major %d, minor %d\n",rootName,major(*root),minor(*root));
++		*oflags=0;
++		goto iofrootx;
++	}
++#endif
+ 
+ 	if ((rdBootVar[0] == 'm') && (rdBootVar[1] == 'd') && (rdBootVar[3] == 0)) {
+ 		dchar = xchar = rdBootVar[2];                                                   /* Get the actual device */

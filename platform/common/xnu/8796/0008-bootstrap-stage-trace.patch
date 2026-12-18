@@ -1,0 +1,359 @@
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -37,6 +37,9 @@
+ #include <arm64/tunables/tunables.s>
+ #endif
+ #include <arm64/exception_asm.h>
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <lk/xnu_trace_asm.h>
++#endif
+ 
+ #if __ARM_KERNEL_PROTECT__
+ #include <arm/pmap.h>
+@@ -52,6 +55,7 @@
+ #else
+ 	msr		VBAR_EL1, x0
+ #endif
++	isb
+ .endmacro
+ 
+ .macro MSR_TCR_EL1_X1
+@@ -235,41 +239,113 @@
+ 	.global	EXT(LowExceptionVectorBase)
+ LEXT(LowExceptionVectorBase)
+ 	/* EL1 SP 0 */
+-	b		.
+-	.align	7
+-	b		.
+-	.align	7
+-	b		.
+-	.align	7
+-	b		.
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++	.align	7
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++	.align	7
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++	.align	7
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
+ 	/* EL1 SP1 */
+ 	.align	7
+-	b		.
+-	.align	7
+-	b		.
+-	.align	7
+-	b		.
+-	.align	7
+-	b		.
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++	.align	7
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++	.align	7
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++	.align	7
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
+ 	/* EL0 64 */
+ 	.align	7
+-	b		.
+-	.align	7
+-	b		.
+-	.align	7
+-	b		.
+-	.align	7
+-	b		.
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++	.align	7
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++	.align	7
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++	.align	7
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
+ 	/* EL0 32 */
+ 	.align	7
+-	b		.
+-	.align	7
+-	b		.
+-	.align	7
+-	b		.
+-	.align	7
+-	b		.
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++	.align	7
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++	.align	7
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++	.align	7
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	b Lyukino_early_fault
++#else
++	b .
++#endif
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++Lyukino_early_fault:
++	cbnz x21, 9f
++	yukino_trace_mark 255
++9:	wfe
++	b 9b
++#endif
+ 	.align 12, 0
++
+ 
+ #if defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR)
+ /*
+@@ -458,17 +534,17 @@
+ 	.globl EXT(start_first_cpu)
+ LEXT(start_first_cpu)
+ 
+-	// Unlock the core for debugging
+-	msr		OSLAR_EL1, xzr
+-	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
+-
+-	mov		x20, x0
+-	mov		x21, #0
+-
+-	// Set low reset vector before attempting any loads
+-	adrp	x0, EXT(LowExceptionVectorBase)@page
+-	add		x0, x0, EXT(LowExceptionVectorBase)@pageoff
++	mov x20, x0
++	mov x21, #0
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_trace_mark 1
++#endif
++	// Physical fault reporting is available before debug-register access.
++	adrp x0, EXT(LowExceptionVectorBase)@page
++	add x0, x0, EXT(LowExceptionVectorBase)@pageoff
+ 	MSR_VBAR_EL1_X0
++	msr OSLAR_EL1, xzr
++	msr DAIFSet, #(DAIFSC_ALL)
+ 
+ 
+ 	// Get the kernel memory parameters from the boot args
+@@ -611,6 +687,10 @@
+ 	lsr		x5,  x24, #(ARM_TT_L2_SHIFT)
+ 	create_bootstrap_mapping x14, x15, x5, x3, x2, x9, x10, x11, x12, x13
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_trace_map
++	yukino_trace_mark 2
++#endif
+ 	/* Ensure TTEs are visible */
+ 	dsb		ish
+ 
+@@ -745,7 +825,12 @@
+ 	// Enable caches, MMU, ROP and JOP
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+ 	MSR_SCTLR_EL1_X0
+-	isb		sy
++	isb sy
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	cbnz x21, 8f
++	yukino_trace_mark 3, 1
++8:
++#endif
+ 
+ #if !VMAPPLE
+ 	MOV64   x1, SCTLR_EL1_DEFAULT
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -346,9 +346,17 @@
+ 	DTEntry chosen = NULL;
+ 	unsigned int dt_entry_size = 0;
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_begin(const void *);
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_begin(args);
++#endif
+ 	arm_setup_pre_sign();
+ 
+ 	arm_slide_rebase_and_sign_image();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_trace_stage(5);
++#endif
+ 
+ 	/* If kernel integrity is supported, use a constant copy of the boot args. */
+ 	const_boot_args = *args;
+@@ -365,6 +373,9 @@
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+ 	extern void yukino_random_init(void);
+ 	yukino_random_init();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_trace_stage(6);
++#endif
+ #endif
+ 
+ #if __arm64__
+@@ -427,6 +438,9 @@
+ #endif
+ 
+ 	ml_parse_cpu_topology();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_trace_stage(7);
++#endif
+ 
+ 
+ 	master_cpu = ml_get_boot_cpu_number();
+@@ -457,11 +471,17 @@
+ 	 */
+ 	thread->machine.preemption_count = 0;
+ 	cpu_bootstrap();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_trace_stage(8);
++#endif
+ 
+ 	rtclock_early_init();
+ 
+ 	kernel_debug_string_early("kernel_startup_bootstrap");
+ 	kernel_startup_bootstrap();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_trace_stage(9);
++#endif
+ 
+ 	/*
+ 	 * Initialize the timer callout world
+@@ -469,6 +489,9 @@
+ 	timer_call_init();
+ 
+ 	cpu_init();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_trace_stage(10);
++#endif
+ 
+ 	processor_bootstrap();
+ 
+@@ -517,6 +540,9 @@
+ 	__builtin_arm_wsr("pan", 1);
+ #endif  /* __ARM_PAN_AVAILABLE__ */
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_trace_stage(11);
++#endif
+ 	arm_vm_init(xmaxmem, args);
+ 
+ 	if (debug_boot_arg) {
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -1815,6 +1815,11 @@
+ void
+ arm_vm_init(uint64_t memory_size, boot_args * args)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	extern void yukino_trace_disable(void);
++	yukino_trace_stage(12);
++#endif
+ 	vm_map_address_t va_l1, va_l1_end;
+ 	tt_entry_t       *cpu_l1_tte;
+ 	vm_map_address_t va_l2, va_l2_end;
+@@ -1870,6 +1875,9 @@
+ 	assert(physmap_slide < ARM64_PHYSMAP_SLIDE_RANGE);
+ 
+ 	physmap_base += physmap_slide;
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_trace_stage(13);
++#endif
+ 
+ #if XNU_MONITOR
+ 	physmap_base = ROUND_TWIG(physmap_base);
+@@ -2147,6 +2155,9 @@
+ 	ml_enable_monitor();
+ #endif
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_trace_disable();
++#endif
+ 	set_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);
+ 
+ 	flush_mmu_tlb();
+--- a/osfmk/kern/printf.c
++++ b/osfmk/kern/printf.c
+@@ -911,6 +911,10 @@
+ void
+ consdebug_putc(char c)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_putc(char);
++	yukino_trace_putc(c);
++#endif
+ 	if (!disableConsoleOutput) {
+ 		console_write_char(c);
+ 	}
+@@ -925,6 +929,10 @@
+ void
+ consdebug_putc_unbuffered(char c)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_putc(char);
++	yukino_trace_putc(c);
++#endif
+ 	if (!disableConsoleOutput) {
+ 		console_write_unbuffered(c);
+ 	}
+--- a/osfmk/conf/files.arm64
++++ b/osfmk/conf/files.arm64
+@@ -106,4 +106,5 @@
+ osfmk/arm64/yukino_irq.c standard
+ 
+ osfmk/arm64/yukino_console.c standard
++osfmk/arm64/yukino_trace.c standard
+ osfmk/arm64/yukino_display.c standard

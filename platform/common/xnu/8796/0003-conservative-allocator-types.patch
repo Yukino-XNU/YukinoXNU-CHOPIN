@@ -1,0 +1,81 @@
+--- a/iokit/Kernel/IOPMrootDomain.cpp
++++ b/iokit/Kernel/IOPMrootDomain.cpp
+@@ -437,6 +437,42 @@
+ 	uint32_t    type;
+ 	uint32_t    value;
+ };
++
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++/* Generic Clang cannot reflect record members. These pinned, scalar-only
++ * records are the only explicit OSData value exceptions; unknown records
++ * remain mixed. Member summaries and sizes fail compilation if they change. */
++template <> struct yukino_type_summary<AggressivesRecord> {
++    static_assert(sizeof(AggressivesRecord) == 12, "AggressivesRecord layout changed");
++    static constexpr unsigned long value =
++        yukino_type_summary<decltype(AggressivesRecord::flags)>::value |
++        yukino_type_summary<decltype(AggressivesRecord::type)>::value |
++        yukino_type_summary<decltype(AggressivesRecord::value)>::value;
++};
++template <> struct yukino_type_summary<IOPMCalendarStruct> {
++    static_assert(sizeof(IOPMCalendarStruct) == 12, "IOPMCalendarStruct layout changed");
++    static constexpr unsigned long value =
++        yukino_type_summary<decltype(IOPMCalendarStruct::year)>::value |
++        yukino_type_summary<decltype(IOPMCalendarStruct::month)>::value |
++        yukino_type_summary<decltype(IOPMCalendarStruct::day)>::value |
++        yukino_type_summary<decltype(IOPMCalendarStruct::hour)>::value |
++        yukino_type_summary<decltype(IOPMCalendarStruct::minute)>::value |
++        yukino_type_summary<decltype(IOPMCalendarStruct::second)>::value |
++        yukino_type_summary<decltype(IOPMCalendarStruct::selector)>::value;
++};
++template <> struct yukino_type_summary<PMStatsBounds> {
++    static_assert(sizeof(PMStatsBounds) == 16, "PMStatsBounds layout changed");
++    static constexpr unsigned long value =
++        yukino_type_summary<decltype(PMStatsBounds::start)>::value |
++        yukino_type_summary<decltype(PMStatsBounds::stop)>::value;
++};
++template <> struct yukino_type_summary<PMStatsStruct> {
++    static_assert(sizeof(PMStatsStruct) == 32, "PMStatsStruct layout changed");
++    static constexpr unsigned long value =
++        yukino_type_summary<decltype(PMStatsStruct::hibWrite)>::value |
++        yukino_type_summary<decltype(PMStatsStruct::hibRead)>::value;
++};
++#endif
+ 
+ struct AggressivesRequest {
+ 	queue_chain_t           chain;
+--- a/iokit/Kernel/IOPolledInterface.cpp
++++ b/iokit/Kernel/IOPolledInterface.cpp
+@@ -49,6 +49,15 @@
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++template <> struct yukino_type_summary<IOPolledFileExtent> {
++    static_assert(sizeof(IOPolledFileExtent) == 16, "IOPolledFileExtent layout changed");
++    static constexpr unsigned long value =
++        yukino_type_summary<decltype(IOPolledFileExtent::start)>::value |
++        yukino_type_summary<decltype(IOPolledFileExtent::length)>::value;
++};
++#endif
++
+ OSDefineMetaClassAndAbstractStructors(IOPolledInterface, OSObject);
+ 
+ OSMetaClassDefineReservedUsedX86(IOPolledInterface, 0);
+--- a/libkern/c++/OSKext.cpp
++++ b/libkern/c++/OSKext.cpp
+@@ -269,6 +269,15 @@
+ 		uint32_t sect_size;
+ 	} sections[0];
+ } osLogDataHeaderRef;
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++template <> struct yukino_type_summary<osLogDataHeader> {
++    static_assert(sizeof(osLogDataHeader) == 8, "osLogDataHeader layout changed");
++    static constexpr unsigned long value =
++        yukino_type_summary<decltype(osLogDataHeader::version)>::value |
++        yukino_type_summary<decltype(osLogDataHeader::sect_count)>::value;
++};
++#endif
++
+ 
+ /*********************************************************************
+ * MkextEntryRef describes the contents of an OSData object

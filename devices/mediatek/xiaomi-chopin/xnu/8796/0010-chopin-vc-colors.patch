@@ -1,0 +1,13 @@
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1301,8 +1301,8 @@
+ 	{ 0x00000000, 0x7FFF7FFF, 0x00FFFFFF, 0x3FFFFFFF }      /* white */
+ };
+ 
+-static uint32_t vc_color_fore = 0;
+-static uint32_t vc_color_back = 0;
++static uint32_t vc_color_fore = 0xffffffff;
++static uint32_t vc_color_back = 0x00000000;
+ 
+ /*
+  * New Rendering code from Michel Pollet

@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/MiCode/Xiaomi_Kernel_OpenSource",
+  "commit": "cb2ab59a621b17aafa4a3f349c84d9f18adf7aaf",
+  "directory": "build/tools/mt6985-linux",
+  "paths": [
+    "drivers/scsi/ufs",
+    "drivers/phy/mediatek",
+    "drivers/clk/mediatek",
+    "drivers/reset",
+    "include",
+    "arch/arm64/include"
+  ]
+}

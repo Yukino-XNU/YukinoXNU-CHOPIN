@@ -1,0 +1,15 @@
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -164,4 +164,5 @@
+ libkern/yukino/block_io.c		standard
+ libkern/yukino/block_gpt.c		standard
++libkern/yukino/ufs_uic.c		standard
+ libkern/yukino/virtio_block.c		standard
+ libkern/yukino/ufs_host.c		standard
+--- a/libkern/conf/Makefile.template
++++ b/libkern/conf/Makefile.template
+@@ -226,3 +226,4 @@
+ block_gpt.o_CFLAGS_ADD += -mgeneral-regs-only
++ufs_uic.o_CFLAGS_ADD += -mgeneral-regs-only
+ virtio_block.o_CFLAGS_ADD += -mgeneral-regs-only
+ ufs_host.o_CFLAGS_ADD += -mgeneral-regs-only

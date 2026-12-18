@@ -1,0 +1,167 @@
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -1812,6 +1812,51 @@
+ #define ARM64_PHYSMAP_SLIDE_RANGE (1ULL << 30) // 1 GB
+ #define ARM64_PHYSMAP_SLIDE_MASK  (ARM64_PHYSMAP_SLIDE_RANGE - 1)
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <lk/xnu_console.h>
++/* Keep low globals untouched. Only use the unmapped gap below gVirtBase;
++ * never expose the LK executable capsule in the final kernel page tables.
++ * Exact 16 KiB pages avoid mapping unrelated RAM or entire MMIO blocks.
++ * Called only before arm_vm_physmap_init changes phystokv's interpretation.
++ */
++static void *
++yukino_console_map(uint64_t pa, uint64_t size, int framebuffer_memory)
++{
++    static vm_offset_t next = VM_MIN_KERNEL_ADDRESS + ARM_TT_L2_SIZE;
++    if (!pa || !size || size > UINT64_MAX - pa || pa + size > UINT64_MAX - ARM_PGMASK) return NULL;
++    const uint64_t offset = pa & ARM_PGMASK;
++    const uint64_t length = (offset + size + ARM_PGMASK) & ~((uint64_t)ARM_PGMASK);
++    const vm_offset_t start = next;
++    if (start >= gVirtBase || length > gVirtBase - start) return NULL;
++    init_ptpages(cpu_tte, start, start + length, TRUE,
++        ARM_DYNAMIC_TABLE_XN | ARM_TTE_TABLE_AP(ARM_TTE_TABLE_AP_USER_NA));
++    for (uint64_t n = 0; n < length; n += ARM_PGBYTES) {
++        const vm_offset_t va = start + n;
++        const tt_entry_t l1 = cpu_tte[(va & ARM_TT_L1_INDEX_MASK) >> ARM_TT_L1_SHIFT];
++        if ((l1 & (ARM_TTE_VALID | ARM_TTE_TYPE_MASK)) != (ARM_TTE_VALID | ARM_TTE_TYPE_TABLE)) return NULL;
++        tt_entry_t *l2 = (tt_entry_t *)phystokv(l1 & ARM_TTE_TABLE_MASK);
++        tt_entry_t *slot = &l2[(va & ARM_TT_L2_INDEX_MASK) >> ARM_TT_L2_SHIFT];
++        if (*slot == ARM_TTE_EMPTY) {
++            vm_offset_t page = alloc_ptpage(TRUE);
++            bzero((void *)page, ARM_PGBYTES);
++            *slot = (kvtophys(page) & ARM_TTE_TABLE_MASK) | ARM_TTE_TYPE_TABLE |
++                ARM_TTE_VALID | ARM_DYNAMIC_TABLE_XN | ARM_TTE_TABLE_AP(ARM_TTE_TABLE_AP_USER_NA);
++        }
++        if ((*slot & (ARM_TTE_VALID | ARM_TTE_TYPE_MASK)) != (ARM_TTE_VALID | ARM_TTE_TYPE_TABLE)) return NULL;
++        pt_entry_t *l3 = (pt_entry_t *)phystokv(*slot & ARM_TTE_TABLE_MASK);
++        pt_entry_t *pte = &l3[(va & ARM_TT_L3_INDEX_MASK) >> ARM_TT_L3_SHIFT];
++        if (*pte != ARM_PTE_EMPTY) return NULL;
++        *pte = ((pa & ~((uint64_t)ARM_PGMASK)) + n) | ARM_PTE_TYPE_VALID |
++            ARM_PTE_AP(AP_RWNA) | ARM_PTE_SH(SH_OUTER_MEMORY) | ARM_PTE_AF |
++            ARM_PTE_PNX | ARM_PTE_NX | ARM_PTE_ATTRINDX(framebuffer_memory ?
++                CACHE_ATTRINDX_WRITECOMB : CACHE_ATTRINDX_DISABLE);
++    }
++    next += length;
++    __asm__ volatile("dsb ishst" ::: "memory");
++    return (void *)(start + offset);
++}
++#endif
++
+ void
+ arm_vm_init(uint64_t memory_size, boot_args * args)
+ {
+@@ -2148,6 +2193,11 @@
+ 
+ 	arm_set_user_tbi();
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++    const int yukino_fb = yukino_console_prepare(yukino_console_map);
++    if (yukino_fb < 0) panic("YukinoXNU: final console mapping refused");
++    yukino_trace_stage(14);
++#endif
+ 	arm_vm_physmap_init(args);
+ 	set_mmu_ttb_alternate(cpu_ttep & TTBR_BADDR_MASK);
+ 
+@@ -2156,16 +2206,25 @@
+ #endif
+ 
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
++    yukino_trace_stage(15);
++    if (yukino_fb && yukino_console_activate() != 1)
++        panic("YukinoXNU: final console activation failed");
+ 	yukino_trace_disable();
+ #endif
+ 	set_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);
+ 
+ 	flush_mmu_tlb();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++    yukino_trace_stage(0x1a);
++#endif
+ 	kva_active = TRUE;
+ 	// global table pointers may need to be different due to physical aperture remapping
+ 	cpu_tte = (tt_entry_t*)(phystokv(cpu_ttep));
+ 	invalid_tte = (tt_entry_t*)(phystokv(invalid_ttep));
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++    yukino_trace_stage(0x1b);
++#endif
+ 	// From here on out, we're off the bootstrap translation tables.
+ 
+ 
+@@ -2257,7 +2316,13 @@
+     }
+ #endif
+ #endif
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++    yukino_trace_stage(0x1c);
++#endif
+ 	pmap_bootstrap(dynamic_memory_begin);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++    yukino_trace_stage(0x1d);
++#endif
+ 
+ 	disable_preemption();
+ 
+@@ -2372,6 +2437,9 @@
+ 	}
+ 
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++    yukino_trace_stage(0x1e);
++#endif
+ 	/*
+ 	 * Adjust avail_start so that the range that the VM owns
+ 	 * starts on a PAGE_SIZE aligned boundary.
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -544,6 +544,9 @@
+ 	yukino_trace_stage(11);
+ #endif
+ 	arm_vm_init(xmaxmem, args);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++    yukino_trace_stage(0x1f);
++#endif
+ 
+ 	if (debug_boot_arg) {
+ 		patch_low_glo();
+@@ -556,7 +559,13 @@
+ 	PE_consistent_debug_inherit();
+ 
+ 	/* Setup debugging output. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++    yukino_trace_stage(0x20);
++#endif
+ 	const unsigned int serial_exists = serial_init();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++    yukino_trace_stage(0x21);
++#endif
+ 	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
+ 	kprintf("kprintf initialized\n");
+ 
+--- a/pexpert/arm/pe_serial.c
++++ b/pexpert/arm/pe_serial.c
+@@ -784,7 +784,11 @@
+ 	}
+ 
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+-    if (yukino_console_probe()) register_serial_functions(&yukino_fb_functions);
++    if (yukino_console_probe()) {
++        register_serial_functions(&yukino_fb_functions);
++        /* This is a complete serial backend, independent of Apple UARTs. */
++        goto serial_devices_ready;
++    }
+ #endif
+ 	soc_base = pe_arm_get_soc_base_phys();
+ 
+@@ -914,6 +918,9 @@
+ 	}
+ #endif /* APPLE_UART */
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++serial_devices_ready:
++#endif
+ 	if (gPESF == NULL) {
+ 		return 0;
+ 	}

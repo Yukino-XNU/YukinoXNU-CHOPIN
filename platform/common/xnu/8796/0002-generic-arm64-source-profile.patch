@@ -1,0 +1,377 @@
+--- a/config/MASTER.arm64.MacOSX
++++ b/config/MASTER.arm64.MacOSX
+@@ -16,11 +16,11 @@
+ #  Standard Apple OS Configurations:
+ #  -------- ----- -- ---------------
+ #
+-#  KERNEL_BASE =    [ arm64 config_pmap_ppl medium msgb_large config_requires_u32_munging config_delay_idle_sleep config_proc_udata_storage config_uexc config_darkboot ARM_EXTRAS_BASE ]
++#  KERNEL_BASE =    [ arm64 nos_arm_asm nos_arm_pmap config_pmap_ppl medium msgb_large config_requires_u32_munging config_delay_idle_sleep config_proc_udata_storage config_uexc config_darkboot ARM_EXTRAS_BASE ]
+ #  KERNEL_RELEASE = [ KERNEL_BASE ]
+ #  KERNEL_DEV =     [ KERNEL_BASE development mach_assert config_xnupost proc_ref_debug config_proc_resource_limits ]
+ #  KERNEL_DEBUG =   [ KERNEL_BASE debug mach_assert config_xnupost config_waitq_stats config_workloop_debug config_proc_resource_limits ]
+-#  BSD_BASE =       [ mach_bsd sysv_sem sysv_msg sysv_shm config_netboot config_imageboot psynch config_proc_uuid_policy config_coredump pgo config_personas ]
++#  BSD_BASE =       [ mach_bsd sysv_sem sysv_msg sysv_shm config_netboot config_imageboot psynch config_proc_uuid_policy config_coredump config_personas ]
+ #  BSD_RELEASE =    [ BSD_BASE ]
+ #  BSD_DEV =        [ BSD_BASE config_vnguard ]
+ #  BSD_DEBUG =      [ BSD_BASE config_vnguard ]
+@@ -53,7 +53,7 @@
+ #  LIBKERN_RELEASE =[ LIBKERN_BASE zlib ]
+ #  LIBKERN_DEV =    [ LIBKERN_BASE zlib iotracking ]
+ #  LIBKERN_DEBUG =  [ LIBKERN_BASE zlib iotracking ]
+-#  PERF_DBG_BASE =  [ config_dtrace mach_kdp config_serial_kdp kdp_interactive_debugging config_kdp_coredump_encryption config_pervasive_energy PERFMON_BASE kperf kpc ]
++#  PERF_DBG_BASE =  [ config_dtrace mach_kdp config_serial_kdp kdp_interactive_debugging config_kdp_coredump_encryption config_pervasive_energy PERFMON_BASE ]
+ #  PERF_DBG_RELEASE=[ PERF_DBG_BASE ist_kdebug ]
+ #  PERF_DBG_DEV =   [ PERF_DBG_BASE lock_stats zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace ]
+ #  PERF_DBG_DEBUG = [ PERF_DBG_BASE lock_stats zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace ]
+--- a/osfmk/conf/files.arm64
++++ b/osfmk/conf/files.arm64
+@@ -25,8 +25,6 @@
+ osfmk/arm64/WKdmData.s		standard
+ osfmk/arm64/lz4_decode_arm64.s  standard
+ osfmk/arm64/lz4_encode_arm64.s  standard
+-osfmk/arm64/amcc_rorgn_ppl.c optional nos_arm_asm config_pmap_ppl
+-osfmk/arm64/amcc_rorgn_common.c optional nos_arm_asm
+ osfmk/arm64/bcopy.s standard
+ osfmk/arm64/bzero.s standard
+ osfmk/arm/caches.c		standard
+--- a/osfmk/kperf/kperf_kpc.h
++++ b/osfmk/kperf/kperf_kpc.h
+@@ -29,6 +29,7 @@
+ #ifndef __KPERF_KPC_H__
+ #define __KPERF_KPC_H__
+ 
++#include <machine/machine_kpc.h>
+ #if KPC
+ #include <kern/kpc.h> /* KPC_MAX_COUNTERS */
+ #endif
+--- a/osfmk/kern/processor.c
++++ b/osfmk/kern/processor.c
+@@ -148,7 +148,9 @@
+ 
+ static timer_call_func_t running_timer_funcs[] = {
+ 	[RUNNING_TIMER_QUANTUM] = thread_quantum_expire,
++#if KPERF
+ 	[RUNNING_TIMER_KPERF] = kperf_timer_expire,
++#endif
+ };
+ static_assert(sizeof(running_timer_funcs) / sizeof(running_timer_funcs[0])
+     == RUNNING_TIMER_MAX, "missing running timer function");
+--- a/osfmk/kern/task.c
++++ b/osfmk/kern/task.c
+@@ -1510,7 +1510,9 @@
+ 
+ 	new_task->affinity_space = NULL;
+ 
++#if KPC
+ 	new_task->t_kpc = 0;
++#endif
+ 
+ 	new_task->pidsuspended = FALSE;
+ 	new_task->frozen = FALSE;
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -84,8 +84,10 @@
+ 
+ #include <arm64/proc_reg.h>
+ #include <pexpert/arm64/boot.h>
++#if !VMAPPLE
+ #include <arm64/ppl/sart.h>
+ #include <arm64/ppl/uat.h>
++#endif
+ 
+ #if defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR)
+ #include <arm64/amcc_rorgn.h>
+@@ -108,6 +110,8 @@
+ #if HIBERNATION
+ #include <IOKit/IOHibernatePrivate.h>
+ #endif /* HIBERNATION */
++
++MARK_AS_PMAP_TEXT static void pmap_phys_write_disable(vm_address_t va);
+ 
+ #ifdef __ARM64_PMAP_SUBPAGE_L1__
+ #define PMAP_ROOT_ALLOC_SIZE (((ARM_TT_L1_INDEX_MASK >> ARM_TT_L1_SHIFT) + 1) * sizeof(tt_entry_t))
+@@ -2183,13 +2187,17 @@
+ 	/**
+ 	 * Bootstrap any necessary UAT data structures and values needed from the device tree.
+ 	 */
++#if !VMAPPLE
+ 	uat_bootstrap();
++#endif
+ 
+ 
+ 	/**
+ 	 * Bootstrap any necessary SART data structures and values needed from the device tree.
+ 	 */
++#if !VMAPPLE
+ 	sart_bootstrap();
++#endif
+ 
+ 	/**
+ 	 * Don't make any assumptions about the alignment of avail_start before this
+@@ -4672,12 +4680,12 @@
+ #if XNU_MONITOR
+ 			if (__improbable(pvh_flags & PVH_FLAG_LOCKDOWN_MASK)) {
+ 				panic("pmap_page_protect: ppnum 0x%x locked down, cannot be owned by iommu %p, pve_p=%p",
+-				    ppnum, ptep_get_iommu(pte_p), pve_p);
++				    ppnum, pte_p, pve_p);
+ 			}
+ #endif
+ 			if (remove && (options & PMAP_OPTIONS_COMPRESSOR)) {
+ 				panic("pmap_page_protect: attempt to compress ppnum 0x%x owned by iommu %p, pve_p=%p",
+-				    ppnum, ptep_get_iommu(pte_p), pve_p);
++				    ppnum, pte_p, pve_p);
+ 			}
+ 			goto protect_skip_pve_pass1;
+ 		}
+@@ -10483,7 +10491,7 @@
+ 				panic("%s: page is not managed; addr: 0x%016llx", __func__, paddr);
+ 			}
+ 
+-			CleanPoC_DcacheRegion_Force_nopreempt_nohid(phystokv(paddr), PAGE_SIZE);
++			CleanPoC_DcacheRegion_Force(phystokv(paddr), PAGE_SIZE);
+ 
+ 			page_index++;
+ 
+@@ -11617,6 +11625,7 @@
+ #endif /* !XNU_MONITOR */
+ 
+ 
++#if PMAP_CS_INCLUDE_CODE_SIGNING || PMAP_CS_PPL_MONITOR
+ MARK_AS_PMAP_TEXT static inline void
+ pmap_cs_lockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
+ {
+@@ -11636,6 +11645,8 @@
+ 	pmap_ppl_unlockdown_pages(kva, size, 0, ppl_writable);
+ #endif
+ }
++
++#endif
+ 
+ /**
+  * Perform basic validation checks on the destination only and
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -33,7 +33,9 @@
+ #include <mach_assert.h>
+ #include <machine/asm.h>
+ #include "assym.s"
++#if defined(APPLE_ARM64_ARCH_FAMILY) && !VMAPPLE
+ #include <arm64/tunables/tunables.s>
++#endif
+ #include <arm64/exception_asm.h>
+ 
+ #if __ARM_KERNEL_PROTECT__
+@@ -767,7 +769,7 @@
+ 	msr		TPIDR_EL1, xzr						// Set thread register
+ 
+ 
+-#if defined(APPLE_ARM64_ARCH_FAMILY)
++#if defined(APPLE_ARM64_ARCH_FAMILY) && !VMAPPLE
+ 	mrs		x12, MDSCR_EL1
+ 	orr		x12, x12, MDSCR_TDCC
+ 	msr		MDSCR_EL1, x12
+@@ -777,7 +779,9 @@
+ 	// Read MIDR before start of per-SoC tunables
+ 	mrs x12, MIDR_EL1
+ 
++#if defined(APPLE_ARM64_ARCH_FAMILY) && !VMAPPLE
+ 	APPLY_TUNABLES x12, x13, x14
++#endif
+ 
+ 
+ #if HAS_CLUSTER
+--- a/osfmk/arm64/machine_routines_asm.s
++++ b/osfmk/arm64/machine_routines_asm.s
+@@ -331,7 +331,7 @@
+ 	.align 2
+ 	.globl EXT(set_tcr)
+ LEXT(set_tcr)
+-#if defined(APPLE_ARM64_ARCH_FAMILY)
++#if defined(APPLE_ARM64_ARCH_FAMILY) && !VMAPPLE
+ #if DEBUG || DEVELOPMENT
+ 	// Assert that T0Z is always equal to T1Z
+ 	eor		x1, x0, x0, lsr #(TCR_T1SZ_SHIFT - TCR_T0SZ_SHIFT)
+@@ -827,7 +827,7 @@
+ LEXT(arm_debug_set_cp14)
+ 	PANIC_UNIMPLEMENTED
+ 
+-#if defined(APPLE_ARM64_ARCH_FAMILY)
++#if defined(APPLE_ARM64_ARCH_FAMILY) && !VMAPPLE
+ /*
+  * Note: still have to ISB before executing wfi!
+  *
+@@ -923,12 +923,14 @@
+ 
+ not_deep_sleep:
+ 	// Set "OK to power down" (<rdar://problem/12390433>)
++#if defined(APPLE_ARM64_ARCH_FAMILY) && !VMAPPLE
+ 	mrs		x9, CPU_OVRD
+ 	orr		x9, x9, #(ARM64_REG_CYC_OVRD_ok2pwrdn_force_down)
+ #if HAS_RETENTION_STATE
+ 	orr		x9, x9, #(ARM64_REG_CYC_OVRD_disWfiRetn)
+ #endif
+ 	msr		CPU_OVRD, x9
++#endif
+ 
+ 	EXEC_END
+ 
+@@ -949,9 +951,11 @@
+ 	ARM64_STACK_PROLOG
+ 	PUSH_FRAME
+ 
++#if defined(APPLE_ARM64_ARCH_FAMILY) && !VMAPPLE
+ 	mrs		x0, CPU_OVRD
+ 	orr		x0, x0, #(ARM64_REG_CYC_OVRD_ok2pwrdn_force_up)
+ 	msr		CPU_OVRD, x0
++#endif
+ 	
+ 	POP_FRAME
+ 	ARM64_STACK_EPILOG
+--- a/pexpert/pexpert/arm64/VMAPPLE.h
++++ b/pexpert/pexpert/arm64/VMAPPLE.h
+@@ -49,6 +49,9 @@
+ 
+ #include <pexpert/arm64/apple_arm64_common.h>
+ #undef  __ARM64_PMAP_SUBPAGE_L1__
++#undef APPLE_ARM64_ARCH_FAMILY
++#undef CPU_HAS_APPLE_PAC
++#undef HAS_PARAVIRTUALIZED_PAC
+ 
+ #ifndef ASSEMBLER
+ #define VMAPPLE_UART
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -2143,7 +2143,9 @@
+ 	arm_vm_physmap_init(args);
+ 	set_mmu_ttb_alternate(cpu_ttep & TTBR_BADDR_MASK);
+ 
++#if XNU_MONITOR
+ 	ml_enable_monitor();
++#endif
+ 
+ 	set_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);
+ 
+--- a/osfmk/kern/kpc.h
++++ b/osfmk/kern/kpc.h
+@@ -162,9 +162,11 @@
+ static inline void
+ kpc_off_cpu(thread_t thread)
+ {
++#if KPC
+ 	if (__improbable(kpc_off_cpu_active)) {
+ 		kpc_off_cpu_internal(thread);
+ 	}
++#endif
+ }
+ 
+ #endif /* defined(MACH_KERNEL_PRIVATE) */
+--- a/osfmk/kperf/kperf.h
++++ b/osfmk/kperf/kperf.h
+@@ -145,10 +145,12 @@
+ static inline void
+ kperf_running_setup(processor_t processor, uint64_t now)
+ {
++#if KPERF
+ 	if (kperf_is_sampling()) {
+ 		extern void kptimer_running_setup(processor_t, uint64_t now);
+ 		kptimer_running_setup(processor, now);
+ 	}
++#endif
+ }
+ 
+ /*
+--- a/osfmk/kern/ast.c
++++ b/osfmk/kern/ast.c
+@@ -256,7 +256,9 @@
+ 
+ 	if (reasons & AST_KPERF) {
+ 		thread_ast_clear(thread, AST_KPERF);
++#if KPERF
+ 		kperf_kpc_thread_ast(thread);
++#endif
+ 	}
+ 
+ 	if (reasons & AST_RESET_PCS) {
+--- a/bsd/kern/kern_ktrace.c
++++ b/bsd/kern/kern_ktrace.c
+@@ -208,7 +208,9 @@
+ 	}
+ 
+ 	if (reset_mask & KTRACE_KPERF) {
++#if KPERF
+ 		kperf_reset();
++#endif
+ 	}
+ 	if (reset_mask & KTRACE_KDEBUG) {
+ 		kdebug_reset();
+@@ -366,7 +368,9 @@
+ {
+ 	if (ktrace_state == state_to_match) {
+ 		kernel_debug_disable();
++#if KPERF
+ 		kperf_disable_sampling();
++#endif
+ 	}
+ }
+ 
+@@ -391,7 +395,9 @@
+ 
+ 	if (ktrace_state != KTRACE_STATE_OFF) {
+ 		if (ktrace_active_mask & config_mask & KTRACE_KPERF) {
+-			kperf_reset();
++#if KPERF
++		kperf_reset();
++#endif
+ 		}
+ 		if (ktrace_active_mask & config_mask & KTRACE_KDEBUG) {
+ 			kdebug_reset();
+@@ -503,7 +509,9 @@
+ 		} else {
+ 			if (ktrace_state == KTRACE_STATE_BG) {
+ 				if (ktrace_active_mask & KTRACE_KPERF) {
+-					kperf_reset();
++#if KPERF
++		kperf_reset();
++#endif
+ 				}
+ 				if (ktrace_active_mask & KTRACE_KDEBUG) {
+ 					kdebug_reset();
+--- a/libkern/c++/OSKext.cpp
++++ b/libkern/c++/OSKext.cpp
+@@ -10887,6 +10887,7 @@
+ #pragma mark Profile-Guided-Optimization Support
+ #endif
+ 
++#if PGO
+ // #include <InstrProfiling.h>
+ extern "C" {
+ uint64_t __llvm_profile_get_size_for_buffer_internal(const char *DataBegin,
+@@ -11004,6 +11005,8 @@
+ 	return position;
+ }
+ 
++#endif /* PGO */
++
+ int
+ OSKextGrabPgoDataLocked(OSKext *kext,
+     bool metadata,
+@@ -11012,6 +11015,7 @@
+     char *pBuffer,
+     uint64_t bufferSize)
+ {
++#if PGO
+ 	int err = 0;
+ 
+ 	kernel_section_t *sect_prf_data = NULL;
+@@ -11096,6 +11100,11 @@
+ 
+ out:
+ 	return err;
++#else
++	if (pSize) { *pSize = 0; }
++	return ENOTSUP;
++#endif
++
+ }
+ 
+ 

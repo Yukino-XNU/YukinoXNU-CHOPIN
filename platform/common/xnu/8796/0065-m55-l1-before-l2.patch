@@ -1,0 +1,13 @@
+--- a/osfmk/arm/cpuid.c	2026-11-27 07:57:58.928499781 +0800
++++ b/osfmk/arm/cpuid.c	2026-11-27 07:57:58.967969577 +0800
+@@ -352,6 +352,10 @@
+ 	cpuid_cache_info_p->c_dsize = (arm_cache_ccsidr_info.bits.NumSets + 1) * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
+ 
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x59); /* M55: L1 data/unified parsing done, before L2/L3 branch */
++#endif
+ 	if ((arm_cache_clidr_info.bits.Ctype3 == 0x4) ||
+ 	    (arm_cache_clidr_info.bits.Ctype2 == 0x4) || (arm_cache_clidr_info.bits.Ctype2 == 0x2)) {
+ 		if (arm_cache_clidr_info.bits.Ctype3 == 0x4) {

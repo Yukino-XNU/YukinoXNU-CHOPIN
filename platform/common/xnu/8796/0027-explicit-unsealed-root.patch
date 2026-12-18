@@ -1,0 +1,15 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -932,6 +932,12 @@
+ 			/* enforce sealedness */
+ 			int autherr = VNOP_IOCTL(rootvnode, FSIOC_KERNEL_ROOTAUTH, NULL, 0, vfs_context_kernel());
+ 			if (autherr) {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++				int unsealed = 0;
++				if (PE_parse_boot_argn("yukino-unsealed-root", &unsealed, sizeof(unsealed)) && unsealed == 1) {
++					printf("YukinoXNU: explicitly admitted unsealed root (auth error %d)\n", autherr);
++				} else
++#endif
+ 				panic("rootvp not authenticated after mounting");
+ 			}
+ 		}

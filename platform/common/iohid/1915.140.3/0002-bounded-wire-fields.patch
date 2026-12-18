@@ -1,0 +1,295 @@
+--- a/IOHIDEvent.cpp
++++ b/IOHIDEvent.cpp
+@@ -194,7 +194,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+ 
+-    if (me && !me->initWithType(type)) {
++    if (!me)return 0;
++    if (!me->initWithType(type)) {
+         me->release();
+         return 0;
+     }
+@@ -213,16 +214,18 @@
+                                         Boolean                 down,
+                                         IOOptionBits            options)
+ {
++    if(usagePage>0xffffU || usage>0xffffU)return NULL;
+     IOHIDEvent *me = new IOHIDEvent;
+ 
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeKeyboard, timeStamp, options | kIOHIDEventOptionIsAbsolute)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeKeyboard, timeStamp, options | kIOHIDEventOptionIsAbsolute)) {
+         me->release();
+         return 0;
+     }
+ 
+     IOHIDKeyboardEventData * keyboard = (IOHIDKeyboardEventData *)me->_data;
+-    keyboard->usagePage = usagePage;
+-    keyboard->usage = usage;
++    keyboard->usagePage = (uint16_t)usagePage;
++    keyboard->usage = (uint16_t)usage;
+     keyboard->down = down;
+     keyboard->pressCount = 1;
+ 
+@@ -242,6 +245,7 @@
+                                         UInt8                   clickSpeed,
+                                         IOOptionBits            options)
+ {
++    if(usagePage>0xffffU || usage>0xffffU)return NULL;
+     IOHIDEvent * me = NULL;
+     
+     me = IOHIDEvent::keyboardEvent(timeStamp, usagePage, usage, down, options);
+@@ -299,7 +303,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+ 
+-    if (me && !me->initWithTypeTimeStamp(type, timeStamp, options)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(type, timeStamp, options)) {
+         me->release();
+         return 0;
+     }
+@@ -505,7 +510,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+ 
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeAmbientLightSensor, timeStamp, options)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeAmbientLightSensor, timeStamp, options)) {
+         me->release();
+         return 0;
+     }
+@@ -534,7 +540,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+ 
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeAmbientLightSensor, timeStamp, options)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeAmbientLightSensor, timeStamp, options)) {
+         me->release();
+         return 0;
+     }
+@@ -557,15 +564,17 @@
+ 										UInt32						level,
+                                         IOOptionBits				options)
+ {
++    if(mask>0xffffU)return NULL;
+     IOHIDEvent *me = new IOHIDEvent;
+ 
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeProximity, timeStamp, options)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeProximity, timeStamp, options)) {
+         me->release();
+         return 0;
+     }
+ 
+     IOHIDProximityEventData * event = (IOHIDProximityEventData *)me->_data;
+-    event->detectionMask	= mask;
++    event->detectionMask	= (uint16_t)mask;
+     event->proximityType    = kIOHIDProximityProximityTypeLevel;
+     event->proximity.level  = level;
+ 
+@@ -581,15 +590,17 @@
+                                             UInt32                      probability,
+                                             IOOptionBits                options)
+ {
++    if(mask>0xffffU)return NULL;
+     IOHIDEvent *me = new IOHIDEvent;
+ 
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeProximity, timeStamp, options)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeProximity, timeStamp, options)) {
+         me->release();
+         return 0;
+     }
+ 
+     IOHIDProximityEventData * event = (IOHIDProximityEventData *)me->_data;
+-    event->detectionMask    = mask;
++    event->detectionMask    = (uint16_t)mask;
+     event->proximityType    = kIOHIDProximityProximityTypeProbability;
+     event->proximity.probability  = probability;
+ 
+@@ -607,7 +618,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+ 
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeTemperature, timeStamp, options)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeTemperature, timeStamp, options)) {
+         me->release();
+         return 0;
+     }
+@@ -711,13 +723,13 @@
+     
+     
+     delta = buttonState ^ oldButtonState;
+-    for ( index=0; delta; delta>>=1, buttonState>>=1) {
++    for ( index=0; delta; delta>>=1, buttonState>>=1, index++) {
+         IOHIDEvent * subEvent;
+         
+         if ( (delta & 0x1) == 0 )
+             continue;
+         
+-        subEvent = buttonEvent(timeStamp, data->button.mask, index+1, (bool)(buttonState&0x1));
++        subEvent = buttonEvent(timeStamp, data->button.mask, (UInt8)(index+1), (bool)(buttonState&0x1));
+         if ( !subEvent )
+             continue;
+         
+@@ -770,13 +782,13 @@
+     
+     
+     delta = buttonState ^ oldButtonState;
+-    for ( index=0; delta; delta>>=1, buttonState>>=1) {
++    for ( index=0; delta; delta>>=1, buttonState>>=1, index++) {
+         IOHIDEvent * subEvent;
+         
+         if ( (delta & 0x1) == 0 )
+             continue;
+         
+-        subEvent = buttonEvent(timeStamp, data->button.mask, index+1, (bool)(buttonState&0x1));
++        subEvent = buttonEvent(timeStamp, data->button.mask, (UInt8)(index+1), (bool)(buttonState&0x1));
+         if ( !subEvent )
+             continue;
+         
+@@ -846,13 +858,13 @@
+     data->button.mask   = buttonState;
+     
+     delta = buttonState ^ oldButtonState;
+-    for ( index=0; delta; delta>>=1, buttonState>>=1) {
++    for ( index=0; delta; delta>>=1, buttonState>>=1, index++) {
+         IOHIDEvent * subEvent;
+         
+         if ( (delta & 0x1) == 0 )
+             continue;
+         
+-        subEvent = buttonEvent(timeStamp, data->button.mask, index+1, (bool)(buttonState&0x1));
++        subEvent = buttonEvent(timeStamp, data->button.mask, (UInt8)(index+1), (bool)(buttonState&0x1));
+         if ( !subEvent )
+             continue;
+         
+@@ -890,7 +902,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+ 
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeDigitizer, timeStamp, options | kIOHIDEventOptionIsAbsolute)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeDigitizer, timeStamp, options | kIOHIDEventOptionIsAbsolute)) {
+         me->release();
+         return NULL;
+     }
+@@ -1136,7 +1149,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+ 
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypePower, timeStamp, options)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypePower, timeStamp, options)) {
+         me->release();
+         return 0;
+     }
+@@ -1163,20 +1177,22 @@
+                                            UInt32                  length,
+                                            IOOptionBits            options)
+ {
++    if(usagePage>0xffffU || usage>0xffffU)return NULL;
+     UInt32      dataLength  = length;
+     IOHIDEvent * me         = new IOHIDEvent;
+  
+     //dataLength = ALIGNED_DATA_SIZE(dataLength, sizeof(uint32_t));
+   
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeVendorDefined, timeStamp, options, dataLength)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeVendorDefined, timeStamp, options, dataLength)) {
+         me->release();
+         return 0;
+     }
+ 
+     IOHIDVendorDefinedEventData *event = (IOHIDVendorDefinedEventData *)me->_data;
+ 
+-    event->usagePage    = usagePage;
+-    event->usage        = usage;
++    event->usagePage    = (uint16_t)usagePage;
++    event->usage        = (uint16_t)usage;
+     event->version      = version;
+     event->length       = dataLength;
+ 
+@@ -1192,7 +1208,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+ 
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeBiometric, timeStamp, options | kIOHIDEventOptionIsAbsolute)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeBiometric, timeStamp, options | kIOHIDEventOptionIsAbsolute)) {
+         me->release();
+         return 0;
+     }
+@@ -1213,6 +1230,7 @@
+ //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ IOHIDEvent * IOHIDEvent::biometricEvent(UInt64 timeStamp, IOFixed level, IOHIDBiometricEventType eventType, UInt32 usagePage, UInt32 usage, UInt8 tapCount, IOOptionBits options)
+ {
++    if(usagePage>0xffffU || usage>0xffffU)return NULL;
+     IOHIDEvent *me = IOHIDEvent::biometricEvent(timeStamp, level, eventType, options);
+     
+     if (!me)
+@@ -1220,8 +1238,8 @@
+     
+     IOHIDBiometricEventData *event = (IOHIDBiometricEventData *)me->_data;
+     
+-    event->usagePage = usagePage;
+-    event->usage = usage;
++    event->usagePage = (uint16_t)usagePage;
++    event->usage = (uint16_t)usage;
+     event->tapCount = tapCount;
+     
+     return me;
+@@ -1235,7 +1253,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+     
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeAtmosphericPressure, timeStamp, options | kIOHIDEventOptionIsAbsolute)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeAtmosphericPressure, timeStamp, options | kIOHIDEventOptionIsAbsolute)) {
+         me->release();
+         return 0;
+     }
+@@ -1335,7 +1354,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+     
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeHumidity, timeStamp, options | kIOHIDEventOptionIsAbsolute)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeHumidity, timeStamp, options | kIOHIDEventOptionIsAbsolute)) {
+         me->release();
+         return 0;
+     }
+@@ -1355,7 +1375,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+     
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeBrightness, timeStamp, options)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeBrightness, timeStamp, options)) {
+         me->release();
+         return 0;
+     }
+@@ -1376,7 +1397,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+     
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeOrientation, timeStamp, options)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeOrientation, timeStamp, options)) {
+         me->release();
+         return 0;
+     }
+@@ -1395,7 +1417,8 @@
+ {
+     IOHIDEvent *me = new IOHIDEvent;
+     
+-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeGenericGesture, timeStamp, options)) {
++    if (!me)return 0;
++    if (!me->initWithTypeTimeStamp(kIOHIDEventTypeGenericGesture, timeStamp, options)) {
+         me->release();
+         return NULL;
+     }

@@ -1,0 +1,33 @@
+/dts-v1/;
+
+/* Negative fixture: a /reserved-memory child with neither a "reg" bound nor a
+ * size/alloc-ranges request.  The device policy must refuse the whole plan
+ * rather than publish usable RAM that may actually be firmware-owned.
+ * This file is a test fixture, not a device description. */
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	model = "YukinoXNU chopin memory invalid fixture";
+	compatible = "mediatek,MT6893";
+
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x2 0x0>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		pstore@48090000 {
+			reg = <0x0 0x48090000 0x0 0xe0000>;
+			no-map;
+		};
+
+		bad-carveout {
+			compatible = "mediatek,no-physical-bound";
+		};
+	};
+};

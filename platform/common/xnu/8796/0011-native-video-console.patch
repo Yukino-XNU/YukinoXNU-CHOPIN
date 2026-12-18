@@ -1,0 +1,159 @@
+--- a/pexpert/arm/pe_serial.c
++++ b/pexpert/arm/pe_serial.c
+@@ -697,19 +697,6 @@
+ 	gPESF = fns;
+ }
+ 
+-#if defined(YUKINO_EXPERIMENTAL_CLANG)
+-#include <lk/xnu_console.h>
+-static void yukino_fb_init(void) { (void)yukino_console_probe(); }
+-static unsigned int yukino_fb_tx_ready(void) { return 1; }
+-static void yukino_fb_tx(uint8_t ch) { yukino_console_putc(ch); }
+-static unsigned int yukino_fb_rx_ready(void) { return 0; }
+-static uint8_t yukino_fb_rx(void) { return 0; }
+-SECURITY_READ_ONLY_LATE(static struct pe_serial_functions) yukino_fb_functions = {
+-    .init = yukino_fb_init, .transmit_ready = yukino_fb_tx_ready,
+-    .transmit_data = yukino_fb_tx, .receive_ready = yukino_fb_rx_ready,
+-    .receive_data = yukino_fb_rx, .device = SERIAL_YUKINO_FBCON
+-};
+-#endif
+ 
+ #if HIBERNATION
+ /**
+@@ -783,13 +770,6 @@
+ 		return 1;
+ 	}
+ 
+-#if defined(YUKINO_EXPERIMENTAL_CLANG)
+-    if (yukino_console_probe()) {
+-        register_serial_functions(&yukino_fb_functions);
+-        /* This is a complete serial backend, independent of Apple UARTs. */
+-        goto serial_devices_ready;
+-    }
+-#endif
+ 	soc_base = pe_arm_get_soc_base_phys();
+ 
+ 	if (soc_base == 0) {
+@@ -918,9 +898,6 @@
+ 	}
+ #endif /* APPLE_UART */
+ 
+-#if defined(YUKINO_EXPERIMENTAL_CLANG)
+-serial_devices_ready:
+-#endif
+ 	if (gPESF == NULL) {
+ 		return 0;
+ 	}
+--- a/pexpert/pexpert/arm/protos.h
++++ b/pexpert/pexpert/arm/protos.h
+@@ -47,8 +47,7 @@
+ 	SERIAL_DOCKCHANNEL=0x2,
+ 	SERIAL_PI3_UART=0x4,
+ 	SERIAL_VMAPPLE_UART=0x8,
+-	SERIAL_DCC_UART=0x10,
+-	SERIAL_YUKINO_FBCON=0x20
++	SERIAL_DCC_UART=0x10
+ } serial_device_t;
+ 
+ kern_return_t serial_irq_enable(serial_device_t device);
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -108,9 +108,7 @@
+ libkern/yukino/secure_provider.c optional crypto
+ libkern/yukino/smccc.s optional crypto
+ libkern/yukino/display.c optional crypto
+-libkern/yukino/console.c optional crypto
+ libkern/yukino/layout.c optional crypto
+-libkern/yukino/builtin.c optional crypto
+ libkern/crypto/corecrypto_rsa.c		    optional crypto
+ libkern/crypto/corecrypto_chacha20poly1305.c	optional	crypto
+ 
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -8,6 +8,9 @@
+ #include <mach/vm_param.h>
+ #include <pexpert/protos.h>
+ #include <pexpert/pexpert.h>
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <console/serial_protos.h>
++#endif
+ #include <pexpert/boot.h>
+ #include <pexpert/device_tree.h>
+ #include <pexpert/pe_images.h>
+@@ -512,6 +515,17 @@
+ 	 */
+ 	check_for_panic_log();
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++    int verbose = 0;
++    if (PE_state.video.v_baseAddr && PE_parse_boot_argn("-v", &verbose, sizeof(verbose))) {
++        /* Native vc owns text, font, cursor and scrolling. Acquire before
++         * early kernel printf, rather than waiting for IOKit/vcattach. */
++        (void)switch_to_video_console();
++        PE_initialize_console(&PE_state.video, kPETextMode);
++        initialize_screen(NULL, kPEAcquireScreen);
++        return;
++    }
++#endif
+ 	if (PE_state.video.v_display) {
+ 		PE_initialize_console(&PE_state.video, kPEGraphicsMode);
+ 	} else {
+--- a/osfmk/arm/io_map.c
++++ b/osfmk/arm/io_map.c
+@@ -103,7 +103,7 @@
+ 		 * VM is not initialized.  Grab memory.
+ 		 */
+ 		start = virtual_space_start;
+-		virtual_space_start += round_page(size);
++		virtual_space_start += alloc_size;
+ 
+ 		assert(flags == VM_WIMG_WCOMB || flags == VM_WIMG_IO);
+ 
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -89,6 +89,9 @@
+  */
+ 
+ #include <console/video_console.h>
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <lk/xnu_console.h>
++#endif
+ #include <console/serial_protos.h>
+ 
+ #include <kern/kern_types.h>
+@@ -443,6 +446,9 @@
+ 		gc_ops.enable(TRUE);
+ 		gc_enabled           = TRUE;
+ 		disableConsoleOutput = FALSE;
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++        (void)yukino_console_present();
++#endif
+ 	}
+ }
+ 
+@@ -1236,6 +1242,12 @@
+ 			gc_hide_cursor(gc_x, gc_y);
+ 			gc_putchar(c);
+ 			gc_show_cursor(gc_x, gc_y);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++            /* Command-mode panels need one hardware submission per completed
++             * line/wrap. Rendering remains entirely in the native vc above. */
++            if (c == '\n' || (c >= ' ' && gc_x == 0))
++                (void)yukino_console_present();
++#endif
+ 		}
+ #if SCHED_HYGIENE_DEBUG
+ 		abandon_preemption_disable_measurement();
+@@ -2855,7 +2867,11 @@
+ 			gc_acquired = TRUE;
+ 		} else {
+ 			if (makeMapping) {
+-#if HAS_UCNORMAL_MEM
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++                /* The inherited linear RAM canvas is non-cacheable Normal
++                 * memory. Device mappings can fault on native bulk copies. */
++                unsigned int flags = VM_WIMG_WCOMB;
++#elif HAS_UCNORMAL_MEM
+ 				/*
+ 				 * Framebuffers would normally use VM_WIMG_RT, which
+ 				 * io_map doesn't support.  However this buffer is set up

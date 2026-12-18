@@ -1,0 +1,19 @@
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -12,3 +12,5 @@
+ iokit/Kernel/arm/YukinoEntitlements.cpp                         optional iokitcpp
+ 
+ libkern/yukino/kernel_keystore.cpp optional iokitcpp
++
++libkern/yukino/kernel_watchdog.cpp optional iokitcpp
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -42,6 +42,8 @@
+     "     'IONameMatch' = 'arm,armv8'; 'IOProbeScore' = 10000:32; },"
+     "   { 'IOClass' = AppleKeyStore; 'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = AppleKeyStore; },"
++    "   { 'IOClass' = IOWatchdog; 'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = IOWatchdog; },"
+ #endif
+     "   {"
+     "     'IOClass'         = IOPanicPlatform;"

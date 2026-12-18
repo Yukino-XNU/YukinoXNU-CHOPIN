@@ -1,0 +1,26 @@
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1290,15 +1290,15 @@
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 2 };
+ 
+ static uint32_t vc_colors[8][4] = {
+-	{ 0xFFFFFFFF, 0x00000000, 0x00000000, 0x00000000 },     /* black */
+-	{ 0x23232323, 0x7C007C00, 0x00FF0000, 0x3FF00000 },     /* red	*/
+-	{ 0xb9b9b9b9, 0x03e003e0, 0x0000FF00, 0x000FFC00 },     /* green */
+-	{ 0x05050505, 0x7FE07FE0, 0x00FFFF00, 0x3FFFFC00 },     /* yellow */
+-	{ 0xd2d2d2d2, 0x001f001f, 0x000000FF, 0x000003FF },     /* blue	 */
++	{ 0xFFFFFFFF, 0x00000000, 0xFF000000, 0x00000000 },     /* black */
++	{ 0x23232323, 0x7C007C00, 0xFFFF0000, 0x3FF00000 },     /* red	*/
++	{ 0xb9b9b9b9, 0x03e003e0, 0xFF00FF00, 0x000FFC00 },     /* green */
++	{ 0x05050505, 0x7FE07FE0, 0xFFFFFF00, 0x3FFFFC00 },     /* yellow */
++	{ 0xd2d2d2d2, 0x001f001f, 0xFF0000FF, 0x000003FF },     /* blue	 */
+ //	{ 0x80808080, 0x31933193, 0x00666699, 0x00000000 },	/* blue	 */
+-	{ 0x18181818, 0x7C1F7C1F, 0x00FF00FF, 0x3FF003FF },     /* magenta */
+-	{ 0xb4b4b4b4, 0x03FF03FF, 0x0000FFFF, 0x000FFFFF },     /* cyan	*/
+-	{ 0x00000000, 0x7FFF7FFF, 0x00FFFFFF, 0x3FFFFFFF }      /* white */
++	{ 0x18181818, 0x7C1F7C1F, 0xFFFF00FF, 0x3FF003FF },     /* magenta */
++	{ 0xb4b4b4b4, 0x03FF03FF, 0xFF00FFFF, 0x000FFFFF },     /* cyan	*/
++	{ 0x00000000, 0x7FFF7FFF, 0xFFFFFFFF, 0x3FFFFFFF }      /* white */
+ };
+ 
+ static uint32_t vc_color_fore = 0xffffffff;

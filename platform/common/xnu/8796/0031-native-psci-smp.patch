@@ -1,0 +1,158 @@
+Adapted from ios-sweet XML entitlement integration; pinned policy and explicit opt-in added.
+MIT License
+
+Copyright (c) 2026 dipa-studio
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -143,8 +143,8 @@
+ 	adrp	x19, EXT(ResetHandlerData)@page			// Get address of the reset handler data
+ 	add		x19, x19, EXT(ResetHandlerData)@pageoff
+ 	mrs		x15, MPIDR_EL1						// Load MPIDR to get CPU number
+-#if HAS_CLUSTER
+-	and		x0, x15, #0xFFFF					// CPU number in Affinity0, cluster ID in Affinity1
++#if HAS_CLUSTER || defined(YUKINO_EXPERIMENTAL_CLANG)
++	and		x0, x15, #0xFFFF					// Full Aff1:Aff0 (YUKINO_EXPERIMENTAL_CLANG: core in Aff1)
+ #else
+ 	and		x0, x15, #0xFF						// CPU number is in MPIDR Affinity Level 0
+ #endif
+@@ -279,6 +279,56 @@
+ LEXT(bootstrap_instructions)
+ 
+ #endif /* defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR) */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++/* PSCI CPU_ON entry (physical): x0=context_id, no stack, MMU/caches off.
++ * Keep this separate from __start (which requires x0=boot_args PA).
++ * Firmware may return at EL1 or EL2; check before accessing EL1 state.
++ * The EL2 path assumes no resident hypervisor and CNTVOFF_EL2=0 on boot.
++ */
++	.align 2
++	.globl EXT(yukino_secondary_entry)
++LEXT(yukino_secondary_entry)
++	msr		DAIFSet, #0xf
++	mrs		x1, CurrentEL
++	cmp		x1, #0x4
++	b.eq	Lyukino_secondary_el1
++	cmp		x1, #0x8
++	b.ne	Lyukino_secondary_bad_el
++	adrp	x1, EXT(LowExceptionVectorBase)@page
++	add		x1, x1, EXT(LowExceptionVectorBase)@pageoff
++	msr		VBAR_EL2, x1
++	/* No stage 2, AArch64 EL1, no EL2 interrupt or FP/debug traps. */
++	mov		x1, #(1 << 31)
++	msr		HCR_EL2, x1
++	msr		VTTBR_EL2, xzr
++	msr		CPTR_EL2, xzr
++	msr		MDCR_EL2, xzr
++	mov		x1, #3
++	msr		CNTHCTL_EL2, x1
++	msr		CNTVOFF_EL2, xzr
++	/* Permit ICC_SRE_EL1 and GIC CPU interface system-register access. */
++	mrs		x1, ICC_SRE_EL2
++	orr		x1, x1, #1
++	orr		x1, x1, #8
++	msr		ICC_SRE_EL2, x1
++	/* Known Armv8 SCTLR RES1 bits, M/C/I off, little endian. */
++	MOV64	x1, 0x30d00800
++	msr		SCTLR_EL1, x1
++	isb
++	adrp	x1, Lyukino_secondary_el1@page
++	add		x1, x1, Lyukino_secondary_el1@pageoff
++	msr		ELR_EL2, x1
++	mov		x1, #0x3c5			// DAIF masked, AArch64 EL1h
++	msr		SPSR_EL2, x1
++	eret
++Lyukino_secondary_bad_el:
++	b		.
++Lyukino_secondary_el1:
++	/* x0 is deliberately unused; reset_vector selects CPU data by MPIDR. */
++	msr		SPSel, #1
++	b		EXT(LowResetVectorBase)
++#endif /* YUKINO_EXPERIMENTAL_CLANG */
++
+ 	.align 2
+ 	.globl EXT(resume_idle_cpu)
+ LEXT(resume_idle_cpu)
+@@ -743,6 +793,12 @@
+ 	ic		iallu
+ #endif
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	/* Complete local TLB/I-cache invalidation before enabling the MMU. */
++	dsb		sy
++	isb
++#endif
++
+ 	/* If x21 is not 0, then this is either the start_cpu path or
+ 	 * the resume_idle_cpu path.  cpu_ttep should already be
+ 	 * populated, so just switch to the kernel_pmap now.
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -922,6 +922,19 @@
+ 
+ 		flush_dcache((vm_offset_t)&CpuDataEntries[cpu], sizeof(cpu_data_entry_t), FALSE);
+ 		flush_dcache((vm_offset_t)cpu_data_ptr, sizeof(cpu_data_t), FALSE);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++		/* Secondary reset runs with caches off; coherent-I/O wrappers do not
++		 * publish these structures to PoC on this profile. */
++		extern uint8_t bootstrap_pagetables[BOOTSTRAP_TABLE_SIZE];
++		FlushPoC_DcacheRegion((vm_offset_t)CpuDataEntries, sizeof(CpuDataEntries));
++		FlushPoC_DcacheRegion((vm_offset_t)cpu_data_ptr, sizeof(cpu_data_t));
++		FlushPoC_DcacheRegion((vm_offset_t)&ResetHandlerData, sizeof(ResetHandlerData));
++		FlushPoC_DcacheRegion((vm_offset_t)BootArgs, sizeof(*BootArgs));
++		FlushPoC_DcacheRegion((vm_offset_t)&sysreg_restore, sizeof(sysreg_restore));
++		FlushPoC_DcacheRegion((vm_offset_t)&cpu_ttep, sizeof(cpu_ttep));
++		FlushPoC_DcacheRegion((vm_offset_t)bootstrap_pagetables, BOOTSTRAP_TABLE_SIZE);
++		__builtin_arm_dsb(DSB_SY);
++#endif
+ #if defined(KERNEL_INTEGRITY_CTRR)
+ 
+ 		/* First CPU being started within a cluster goes ahead to lock CTRR for cluster;
+@@ -1266,3 +1279,13 @@
+ 	}
+ }
+ #endif
++
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++boolean_t yukino_cpu_signal_ready(unsigned int cpu);
++boolean_t yukino_cpu_signal_ready(unsigned int cpu)
++{
++	if (cpu >= MAX_CPUS) return FALSE;
++	cpu_data_t *data = CpuDataEntries[cpu].cpu_data_vaddr;
++	return data && !(os_atomic_load(&data->cpu_signal, acquire) & SIGPdisabled);
++}
++#endif
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1077,8 +1077,13 @@
+ 		}
+ #endif
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++		cpu->die_cluster_id = (int)ml_readprop(child, "die-cluster-id", 0);
++		cpu->cluster_core_id = (int)ml_readprop(child, "cluster-core-id", cpu->cpu_id);
++#else
+ 		cpu->die_cluster_id = (int)ml_readprop(child, "die-cluster-id", MPIDR_CLUSTER_ID(cpu->phys_id));
+ 		cpu->cluster_core_id = (int)ml_readprop(child, "cluster-core-id", MPIDR_CPU_ID(cpu->phys_id));
++#endif
+ 
+ 		cluster->num_cpus++;
+ 		cluster->cpu_mask |= 1ULL << cpu->cpu_id;

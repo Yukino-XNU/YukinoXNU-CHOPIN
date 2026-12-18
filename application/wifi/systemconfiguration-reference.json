@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/apple-oss-distributions/configd",
+  "commit": "585b7f2fca293f4642d21d15c5daf187f63c4796",
+  "files": {
+    "SystemConfiguration.fproj/SCNetworkInterface.c": "71f773081e1df3b5d8f61dc99674fe513d9fdec52d444010c3c0783b608ba8ef"
+  },
+  "scope": "Registry discovery protocol facts only; no third-party implementation compiled",
+  "requirements": [
+    "IOServiceMatching(IONetworkInterface)",
+    "controller conforms to IO80211Controller for IEEE80211 classification",
+    "IOMACAddress read from controller dictionary"
+  ]
+}

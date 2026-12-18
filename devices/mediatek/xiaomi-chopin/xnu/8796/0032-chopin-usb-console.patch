@@ -1,0 +1,37 @@
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -106,6 +106,7 @@
+ bsd/dev/memdev.c			standard
+ bsd/dev/yukino_storage.c			standard
+ bsd/dev/yukino_sample.c			standard
++bsd/dev/pearl_usb.c			standard
+ bsd/dev/mem.c				standard
+ bsd/dev/munge.c 			optional config_requires_u32_munging
+ bsd/dev/unix_startup.c			standard
+--- a/bsd/conf/Makefile.template
++++ b/bsd/conf/Makefile.template
+@@ -611,4 +611,5 @@
+ 
+ ifeq ($(CURRENT_MACHINE_CONFIG),VMAPPLE)
+ yukino_storage.o_CFLAGS_ADD += -mgeneral-regs-only
++pearl_usb.o_CFLAGS_ADD += -mgeneral-regs-only
+ endif
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -515,10 +515,16 @@
+  * @param str The string of characters to print.
+  * @param size The number of characters in `str` to print.
+  */
++extern void pearl_usb_console_write(const char *c, int size);
++
+ void
+ console_write(char *str, int size)
+ {
+ 	assert(str != NULL);
++
++	if (__probable(is_console_initialized() && !pmap_in_ppl())) {
++		pearl_usb_console_write(str, size);
++	}
+ 
+ 	char *write_ptr = NULL;
+ 	int chunk_size = CPU_CONS_BUF_SIZE;

@@ -1,0 +1,13 @@
+--- a/libkern/c++/OSKext.cpp
++++ b/libkern/c++/OSKext.cpp
+@@ -1494,6 +1494,10 @@
+ 	if (PE_parse_boot_argn("-restore", &notused, sizeof(notused))) {
+ 		return false;
+ 	}
++	if (PE_parse_boot_argn("yukino-ios-userland", &notused, sizeof(notused)) &&
++	    notused == 1) {
++		return false;
++	}
+ 	return true;
+ }
+ 

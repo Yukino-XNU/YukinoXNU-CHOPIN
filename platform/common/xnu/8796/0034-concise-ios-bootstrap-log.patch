@@ -1,0 +1,37 @@
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -2458,6 +2458,11 @@
+ 			    tc_type == kTCTypeEngineering));
+ 		}
+ 		if (!in_trust_cache) {
++			/* A pinned cache still takes all root/file checks below. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++			extern bool yukino_ios_pinned_shared_cache(vnode_t);
++			if (!yukino_ios_pinned_shared_cache(srfmp->vp))
++#endif
+ 			SHARED_REGION_TRACE_ERROR(
+ 				("shared_region: %p [%d(%s)] map(%p:'%s'): "
+ 				"not in trust cache\n",
+@@ -2741,6 +2746,10 @@
+ 
+ 	/* map the file(s) into that shared region's submap */
+ 	kr = vm_shared_region_map_file(shared_region, files_count, sr_file_mappings);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	if (kr == KERN_SUCCESS && proc_getpid(p) == 1)
++		printf("YukinoXNU: launchd shared cache mapped files=%u\n", files_count);
++#endif
+ 	if (kr != KERN_SUCCESS) {
+ 		SHARED_REGION_TRACE_ERROR(("shared_region: %p [%d(%s)] map(): "
+ 		    "vm_shared_region_map_file() failed kr=0x%x\n",
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7418,6 +7418,9 @@
+ 				error = EACCES;
+ 				goto done;
+ 			}
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++			if (ios_bootstrap != 1)
++#endif
+ 			printf("Allowing native iOS binary %s via pinned bootstrap policy, or since it has "
+ 			    "com.apple.private.security.no-sandbox entitlement or unentitled_ios_sim_launch "
+ 			    "boot-arg set to true\n", p->p_name);

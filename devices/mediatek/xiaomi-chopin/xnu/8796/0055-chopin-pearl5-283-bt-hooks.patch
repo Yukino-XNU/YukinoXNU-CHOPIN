@@ -1,0 +1,46 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1698,6 +1698,12 @@
+ #endif
+ 
+ 	chopin_write_desktop_plists();
++	{
++		extern void chopin_bluetooth_bridge_prepare(void);
++		extern void chopin_bluetooth_registry_prepare(void);
++		chopin_bluetooth_bridge_prepare();
++		chopin_bluetooth_registry_prepare();
++	}
+ 	vm_init_before_launchd();
+ 
+ #if CONFIG_XNUPOST
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2163,6 +2163,20 @@
+ 
+ 	ndp = kalloc_type(struct nameidata, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+ 
++	if (!strcmp(excpath, "/usr/sbin/BlueTool")) {
++		static const char chopin_bt_override[] = "/private/var/ngpu/BlueTool";
++		NDINIT(ndp, LOOKUP, OP_LOOKUP, FOLLOW | LOCKLEAF | AUDITVNPATH1,
++		    UIO_SYSSPACE, CAST_USER_ADDR_T(chopin_bt_override), imgp->ip_vfs_context);
++		error = namei(ndp);
++		if (error == 0) {
++			printf("ChopinBT: redirect /usr/sbin/BlueTool -> %s pid=%d\n", chopin_bt_override, proc_getpid(p));
++			goto chopin_have_ndp;
++		}
++		bzero(ndp, sizeof(*ndp));
++	} else if (!strcmp(excpath, "/usr/sbin/bluetoothd")) {
++		printf("ChopinBT: exec /usr/sbin/bluetoothd pid=%d\n", proc_getpid(p));
++	}
++
+ 	NDINIT(ndp, LOOKUP, OP_LOOKUP, FOLLOW | LOCKLEAF | AUDITVNPATH1,
+ 	    UIO_SYSSPACE, CAST_USER_ADDR_T(excpath), imgp->ip_vfs_context);
+ 
+@@ -2174,6 +2188,7 @@
+ 		}
+ 		goto bad_notrans;
+ 	}
++chopin_have_ndp:
+ 	imgp->ip_ndp = ndp;     /* successful namei(); call nameidone() later */
+ 	imgp->ip_vp = ndp->ni_vp;       /* if set, need to vnode_put() at some point */
+ 

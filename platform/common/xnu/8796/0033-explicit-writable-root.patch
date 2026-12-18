@@ -1,0 +1,16 @@
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -1257,6 +1257,13 @@
+ 
+ 		mp = vfs_rootmountalloc_internal(vfsp, "root_device");
+ 		mp->mnt_devvp = rootvp;
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++		/* A writable prepared HFS root is explicit. The block adapter has
++		 * already bounded physical writes to the selected GPT root interval. */
++		int writable_root=0;
++		if (PE_parse_boot_argn("yukino-root-rw",&writable_root,sizeof(writable_root)) && writable_root==1)
++			mp->mnt_flag &= ~MNT_RDONLY;
++#endif
+ 
+ 		if (vfsp->vfc_mountroot) {
+ 			error = (*vfsp->vfc_mountroot)(mp, rootvp, ctx);

@@ -1,0 +1,11 @@
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -44,6 +44,8 @@
+     "     'IOMatchCategory' = AppleKeyStore; },"
+     "   { 'IOClass' = AppleIPAppender; 'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = AppleIPAppender; },"
++    "   { 'IOClass' = IONetworkStack; 'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = IONetworkStack; },"
+     "   { 'IOClass' = IOWatchdog; 'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = IOWatchdog; },"
+     "   { 'IOClass' = IOCoreSurfaceRoot; 'IOProviderClass' = IOResources;"

@@ -1,0 +1,67 @@
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -14,3 +14,6 @@
+ libkern/yukino/kernel_keystore.cpp optional iokitcpp
+ 
+ libkern/yukino/kernel_watchdog.cpp optional iokitcpp
++
++libkern/yukino/kernel_surface.cpp optional iokitcpp
++libkern/yukino/kernel_framebuffer.cpp optional iokitcpp
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -124,6 +124,7 @@
+ libkern/yukino/smccc.s optional crypto
+ libkern/yukino/display.c optional crypto
+ libkern/yukino/layout.c optional crypto
++libkern/yukino/blit.c optional crypto
+ libkern/crypto/corecrypto_rsa.c		    optional crypto
+ libkern/crypto/corecrypto_chacha20poly1305.c	optional	crypto
+ 
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -44,6 +44,10 @@
+     "     'IOMatchCategory' = AppleKeyStore; },"
+     "   { 'IOClass' = IOWatchdog; 'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = IOWatchdog; },"
++    "   { 'IOClass' = IOCoreSurfaceRoot; 'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = IOCoreSurfaceRoot; },"
++    "   { 'IOClass' = AppleCLCD; 'IOProviderClass' = IOPlatformDevice;"
++    "     'IONameMatch' = 'yukino,framebuffer'; },"
+ #endif
+     "   {"
+     "     'IOClass'         = IOPanicPlatform;"
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1245,6 +1245,10 @@
+ void
+ vcputc_options(char c, __unused bool poll)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	/* Re-enable native text automatically for a panic. */
++	if(yukino_console_graphics_active() && !panic_active())return;
++#endif
+ 	if (gc_initialized && gc_enabled) {
+ 		VCPUTC_LOCK_LOCK();
+ 		if (gc_enabled) {
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -242,6 +242,9 @@
+  * @param poll Whether or not this call should poll instead of going to sleep
+  *             waiting for an interrupt when the hardware device isn't ready
+  */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++extern int yukino_console_tee_serial(void);
++#endif
+ static inline void
+ _cnputc(char c, bool poll)
+ {
+@@ -255,6 +258,9 @@
+ 	}
+ 
+ 	cons_ops[idx].putc(c, poll);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	if(idx==VC_CONS_OPS && yukino_console_tee_serial())cons_ops[SERIAL_CONS_OPS].putc(c,poll);
++#endif
+ }
+ 
+ /**

@@ -1,0 +1,29 @@
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -678,6 +678,16 @@
+ 
+ 	int xchar, dchar;
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	int test_init = 0;
++	char ram_root[16] = {};
++	/* The explicit md0 test root uses built-in mockfs/devfs and no storage
++	 * kexts. With no IOBSD-matching personalities there is nothing to wait
++	 * for; retain the original barrier for every other boot profile. */
++	bool builtin_ram_root = PE_parse_boot_argn("yukino-test-init", &test_init, sizeof(test_init)) && test_init &&
++	    PE_parse_boot_argn("rd", ram_root, sizeof(ram_root)) && !strcmp(ram_root, "md0");
++	if (!builtin_ram_root) {
++#endif
+ 	// stall here for anyone matching on the IOBSD resource to finish (filesystems)
+ 	matching = IOService::serviceMatching(gIOResourcesKey);
+ 	assert(matching);
+@@ -690,6 +700,9 @@
+ 	}
+ 	matching->release();
+ 	matching = NULL;
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	}
++#endif
+ 
+ 	if (mountAttempts++) {
+ 		IOLog("mount(%d) failed\n", mountAttempts);

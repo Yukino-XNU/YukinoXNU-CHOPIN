@@ -1,0 +1,17 @@
+--- a/pexpert/arm/pe_identify_machine.c
++++ b/pexpert/arm/pe_identify_machine.c
+@@ -561,7 +561,14 @@
+ uint32_t
+ pe_arm_init_interrupts(void *args)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_vc_line(const char *);
++	yukino_vc_line("XNU: IRQ ENTER\r\n");
++#endif
+ 	kprintf("pe_arm_init_interrupts: args: %p\n", args);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_vc_line("XNU: IRQ MAP BEGIN\r\n");
++#endif
+ 
+ 	/* Set up mappings for interrupt controller and possibly timers (if they haven't been set up already) */
+ 	if (args != NULL) {

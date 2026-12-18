@@ -1,0 +1,94 @@
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -1857,6 +1857,53 @@
+ }
+ #endif
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <lk/xnu_trace.h>
++static struct {
++    uint64_t va, pa, size;
++    unsigned attributes;
++} yukino_console_mappings[8];
++static unsigned yukino_console_mapping_count;
++
++static void *
++yukino_checked_console_map(uint64_t pa, uint64_t size, int framebuffer_memory)
++{
++    if (yukino_console_mapping_count >= 8) return NULL;
++    void *va = yukino_console_map(pa, size, framebuffer_memory);
++    if (!va) return NULL;
++    const unsigned i = yukino_console_mapping_count++;
++    yukino_console_mappings[i].va = (uintptr_t)va;
++    yukino_console_mappings[i].pa = pa;
++    yukino_console_mappings[i].size = size;
++    yukino_console_mappings[i].attributes = framebuffer_memory ? MAIR_WRITECOMB : MAIR_DISABLE;
++    return va;
++}
++
++static void
++yukino_check_console_mappings(boot_args *args)
++{
++    /* Exercise AT on UART-only QEMU too, without inventing a framebuffer
++     * node or touching MT6985 registers in a test machine. */
++    const uint64_t text = (uintptr_t)&yukino_trace_stage;
++    if (yukino_trace_translation(text, args->physBase + text - args->virtBase, MAIR_WRITEBACK, 0))
++        panic("YukinoXNU: final kernel text translation mismatch");
++    for (unsigned i = 0; i < yukino_console_mapping_count; ++i) {
++        const uint64_t va = yukino_console_mappings[i].va;
++        const uint64_t pa = yukino_console_mappings[i].pa;
++        const uint64_t size = yukino_console_mappings[i].size;
++        for (uint64_t n = 0; n < size; ) {
++            if (yukino_trace_translation(va + n, pa + n, yukino_console_mappings[i].attributes, 1))
++                panic("YukinoXNU: final console translation mismatch bank=%u", i);
++            const uint64_t step = ARM_PGBYTES - ((va + n) & ARM_PGMASK);
++            if (step >= size - n) break;
++            n += step;
++        }
++        if (yukino_trace_translation(va + size - 1, pa + size - 1, yukino_console_mappings[i].attributes, 1))
++            panic("YukinoXNU: final console tail translation mismatch bank=%u", i);
++    }
++}
++#endif
++
+ void
+ arm_vm_init(uint64_t memory_size, boot_args * args)
+ {
+@@ -2194,7 +2241,7 @@
+ 	arm_set_user_tbi();
+ 
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+-    const int yukino_fb = yukino_console_prepare(yukino_console_map);
++    const int yukino_fb = yukino_console_prepare(yukino_checked_console_map);
+     if (yukino_fb < 0) panic("YukinoXNU: final console mapping refused");
+     yukino_trace_stage(14);
+ #endif
+@@ -2207,8 +2254,20 @@
+ 
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+     yukino_trace_stage(15);
++    yukino_trace_fault_enter();
++    /* A new TTBR1 does not invalidate cached translations/walk entries.
++     * Retire bootstrap TLB state before touching any new console VA. */
++    flush_mmu_tlb();
++    yukino_trace_stage(0x10);
++    uint64_t sctlr, tcr, cpacr;
++    __asm__ volatile("mrs %0, sctlr_el1\n\tmrs %1, tcr_el1\n\tmrs %2, cpacr_el1"
++        : "=r"(sctlr), "=r"(tcr), "=r"(cpacr));
++    yukino_trace_values(0xfd, sctlr, tcr, cpacr);
++    yukino_check_console_mappings(args);
++    yukino_trace_stage(0x11);
+     if (yukino_fb && yukino_console_activate() != 1)
+         panic("YukinoXNU: final console activation failed");
++    yukino_trace_fault_leave();
+ 	yukino_trace_disable();
+ #endif
+ 	set_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);
+--- a/osfmk/conf/files.arm64
++++ b/osfmk/conf/files.arm64
+@@ -108,3 +108,5 @@
+ osfmk/arm64/yukino_console.c standard
+ osfmk/arm64/yukino_trace.c standard
+ osfmk/arm64/yukino_display.c standard
++
++osfmk/arm64/yukino_trace_vectors.s standard

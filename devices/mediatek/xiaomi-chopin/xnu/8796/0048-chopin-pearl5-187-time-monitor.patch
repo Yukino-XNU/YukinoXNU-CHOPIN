@@ -1,0 +1,246 @@
+diff -ruN a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -124,6 +124,8 @@
+ #include <sys/monotonic.h>
+ 
+ #include <mach/mach_types.h>
++#include <net/kpi_interface.h>
++#include <netinet/in.h>
+ #include <mach/vm_prot.h>
+ #include <mach/semaphore.h>
+ #include <mach/sync_policy.h>
+@@ -355,11 +357,106 @@
+ 
+ int chopin_plist_rc = -99;
+ static char chopin_plist_log[128];
++static char chopin_tz_boot_log[128];
++static volatile int chopin_tmon_started;
++#define chopin_tz_dir "/private/var/db/timezone"
++#define chopin_sh_tgt "/usr/share/zoneinfo.default/Asia/Shanghai"
+ 
+ const char *chopin_desktop_log(void);
+ void chopin_print_diag_summary(void);
++void chopin_fmt_d(const int d[6], char out[20]);
++void chopin_fmt_utc(int64_t sec, char out[20]);
+ 
+ #pragma clang attribute push(__attribute__((minsize)), apply_to = function)
++
++void
++chopin_fmt_d(const int d[6], char out[20])
++{
++	snprintf(out, 20, "%04d-%02d-%02d %02d:%02d:%02d", d[0], d[1], d[2], d[3], d[4], d[5]);
++}
++
++void
++chopin_fmt_utc(int64_t sec, char out[20])
++{
++	int64_t z = (sec >= 0 ? sec / 86400 : (sec - 86399) / 86400), rem = sec - z * 86400;
++	z += 719468;
++	int64_t era = (z >= 0 ? z : z - 146096) / 146097;
++	uint64_t doe = (uint64_t)(z - era * 146097);
++	uint64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
++	int64_t y = (int64_t)yoe + era * 400;
++	uint64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
++	int d[6];
++	d[2] = (int)(doy - (153 * mp + 2) / 5 + 1);
++	d[1] = (int)(mp + (mp < 10 ? 3 : -9));
++	d[0] = (int)(y + (d[1] <= 2 ? 1 : 0));
++	d[3] = (int)(rem / 3600); d[4] = (int)((rem % 3600) / 60); d[5] = (int)(rem % 60);
++	chopin_fmt_d(d, out);
++}
++
++static int
++chopin_net_has_v4(void)
++{
++	ifnet_t ifp = NULL;
++	if (ifnet_find_by_name("en0", &ifp) != 0 || ifp == NULL) return 0;
++	int up = 0; ifaddr_t *al = NULL;
++	if (ifnet_get_address_list_family(ifp, &al, AF_INET) == 0 && al != NULL) {
++		for (unsigned i = 0; al[i]; ++i) {
++			struct sockaddr_in sin; bzero(&sin, sizeof(sin));
++			if (ifaddr_address(al[i], (struct sockaddr *)&sin, sizeof(sin)) == 0 && sin.sin_addr.s_addr != 0) { up = 1; break; }
++		}
++		ifnet_free_address_list(al);
++	}
++	ifnet_release(ifp);
++	return up;
++}
++
++static void
++chopin_read_tz_live(char *out, size_t cap, int *gmtoff_out)
++{
++	char raw[96], ltp[48]; raw[0] = '-'; raw[1] = '\0';
++	snprintf(ltp, sizeof(ltp), "%s/localtime", chopin_tz_dir);
++	vfs_context_t ctx = vfs_context_kernel(); vnode_t vp = NULLVP;
++	if (vnode_lookup(ltp, VNODE_LOOKUP_NOFOLLOW, &vp, ctx) == 0 && vp != NULLVP) {
++		uio_t auio = uio_create(1, 0, UIO_SYSSPACE, UIO_READ);
++		if (auio) {
++			uio_addiov(auio, CAST_USER_ADDR_T(raw), sizeof(raw) - 1);
++			if (VNOP_READLINK(vp, auio, ctx) == 0)
++				raw[(sizeof(raw) - 1) - (size_t)uio_resid(auio)] = '\0';
++			uio_free(auio);
++		}
++		vnode_put(vp);
++	}
++	const char *s = raw; int sl = 0;
++	for (int k = (int)strlen(raw) - 1; k >= 0; --k) {
++		if (raw[k] == '/' && ++sl == 2) { s = raw + k + 1; break; }
++	}
++	strlcpy(out, s, cap);
++	if (gmtoff_out) *gmtoff_out = strnstr(raw, &chopin_sh_tgt[33], sizeof(raw)) ? 28800 : (strnstr(raw, "Pacific", sizeof(raw)) || strnstr(raw, "Angeles", sizeof(raw)) ? -28800 : 0);
++}
++
++static void
++chopin_tmon_thread(__unused void *arg, __unused wait_result_t wr)
++{
++	extern int chopin_is_qemu;
++	extern int chopin_rtc_read_utc(long long *utc_out, int raw_out[6]);
++	for (int i = 0; i <= 30; ++i) {
++		uint64_t ns = 0; absolutetime_to_nanoseconds(mach_continuous_time(), &ns);
++		int net = chopin_net_has_v4(), rr[6] = {0}, rrc = -9; long long ru = 0;
++		if (!chopin_is_qemu) rrc = chopin_rtc_read_utc(&ru, rr);
++		clock_sec_t cs = 0; clock_nsec_t cns = 0; clock_get_calendar_nanotime(&cs, &cns);
++		char rs[20], us[20], bs[20], tzn[36]; int goff = 0;
++		chopin_fmt_d(rr, rs); chopin_fmt_utc((int64_t)cs, us); chopin_fmt_utc((int64_t)cs + 28800LL, bs);
++		chopin_read_tz_live(tzn, sizeof(tzn), &goff);
++		printf("YN:tm%02d %llu n=%d r=%s(%d) c=%lld u=%s b=%s z=%s(%+d)\n",
++		    i, (unsigned long long)(ns / 1000000ULL), net, rs, rrc, (long long)cs, us, bs, tzn, goff);
++		if (i < 30) {
++			uint64_t dl = 0; clock_interval_to_deadline(10000, NSEC_PER_MSEC, &dl);
++			assert_wait_deadline((event_t)&chopin_tmon_started, THREAD_UNINT, dl);
++			thread_block(THREAD_CONTINUE_NULL);
++		}
++	}
++	thread_terminate(current_thread());
++}
+ 
+ const char *
+ chopin_desktop_log(void)
+@@ -371,9 +468,20 @@
+ chopin_print_diag_summary(void)
+ {
+ 	extern void yukino_iokit_busy_summary(char *buf, size_t cap);
++	extern char chopin_rtc_boot_log[96];
++	extern volatile int yukino_locationd_pid;
++	extern volatile int yukino_timed_pid;
+ 	char ibuf[256];
+ 	yukino_iokit_busy_summary(ibuf, sizeof(ibuf));
+ 	printf("IOKIT_STAT %s\n", ibuf);
++	if (chopin_rtc_boot_log[0]) printf("%s\n", chopin_rtc_boot_log);
++	if (chopin_tz_boot_log[0]) printf("%s\n", chopin_tz_boot_log);
++	printf("YN:svc %d/%d\n", yukino_locationd_pid, yukino_timed_pid);
++	if (__atomic_exchange_n(&chopin_tmon_started, 1, __ATOMIC_ACQ_REL) == 0) {
++		thread_t thr = THREAD_NULL;
++		if (kernel_thread_start(chopin_tmon_thread, NULL, &thr) == KERN_SUCCESS && thr != THREAD_NULL)
++			thread_deallocate(thr);
++	}
+ }
+ 
+ static void __attribute__((noinline))
+@@ -667,8 +775,8 @@
+ 
+ 	int ckpt_rc = chopin_ensure_checkpoint_cache(ctx);
+ 	{
+-		const char *tz_dir = "/private/var/db/timezone";
+-		const char *sh_tgt = "/usr/share/zoneinfo.default/Asia/Shanghai";
++		const char *tz_dir = chopin_tz_dir;
++		const char *sh_tgt = chopin_sh_tgt;
+ 		char zi_path[48], lt_path[48], zi_tgt[32];
+ 		snprintf(zi_path, sizeof(zi_path), "%s/zoneinfo", tz_dir);
+ 		snprintf(lt_path, sizeof(lt_path), "%s/localtime", tz_dir);
+@@ -745,12 +853,10 @@
+ 		clock_sec_t utc_s = 0; clock_nsec_t utc_ns = 0;
+ 		clock_get_calendar_nanotime(&utc_s, &utc_ns);
+ 		int gmtoff = strnstr(cur_tz, sh_tgt + 28, sizeof(cur_tz)) ? 28800 : (strnstr(cur_tz, "Pacific", sizeof(cur_tz)) ? -28800 : 0);
+-		long uday = (long)(utc_s % 86400);
+-		long lday = (long)((utc_s + gmtoff) % 86400);
+-		if (lday < 0) lday += 86400;
+-		printf("YN:tz %d/%d %s>%d>%s ok=%d %ld(%02ld:%02ld:%02ld) %02ld:%02ld:%02ld +%d\n",
+-		    zi_rc, set_rc, orig_tz, act, cur_tz, lt_ok, (long)utc_s,
+-		    uday/3600, (uday%3600)/60, uday%60, lday/3600, (lday%3600)/60, lday%60, gmtoff);
++		snprintf(chopin_tz_boot_log, sizeof(chopin_tz_boot_log),
++		    "YN:tz %d/%d %s>%d>%s %d %ld %+d",
++		    zi_rc, set_rc, orig_tz, act, cur_tz, lt_ok, (long)utc_s, gmtoff);
++		printf("%s\n", chopin_tz_boot_log);
+ 	}
+ 
+ 	chopin_plist_rc = (ok == 4) ? 0 : (last_err ? last_err : -2);
+diff -ruN a/bsd/kern/kern_time.c b/bsd/kern/kern_time.c
+--- a/bsd/kern/kern_time.c
++++ b/bsd/kern/kern_time.c
+@@ -211,14 +211,19 @@
+ 		return error;
+ 	}
+ 	if (uap->tv) {
+-		/* only positive values of sec/usec are accepted */
+-		if (atv.tv_sec < 0 || atv.tv_usec < 0) {
+-			return EPERM;
+-		}
+-		if (!timeval_fixusec(&atv)) {
+-			return EPERM;
+-		}
+-		setthetime(&atv);
++		extern void chopin_fmt_utc(int64_t sec, char out[20]);
++		clock_sec_t old_s = 0; clock_nsec_t old_ns = 0;
++		clock_get_calendar_nanotime(&old_s, &old_ns);
++		uint64_t mns = 0; absolutetime_to_nanoseconds(mach_continuous_time(), &mns);
++		char os[20], ns[20];
++		chopin_fmt_utc((int64_t)old_s, os);
++		chopin_fmt_utc((int64_t)atv.tv_sec, ns);
++		int se = (atv.tv_sec < 0 || atv.tv_usec < 0 || !timeval_fixusec(&atv)) ? EPERM : 0;
++		if (!se) setthetime(&atv);
++		printf("YN:st %llu %s[%d] %lld(%s)>%lld(%s) %d\n",
++		    (unsigned long long)(mns / 1000000ULL), p ? p->p_comm : "?", p ? proc_pid(p) : -1,
++		    (long long)old_s, os, (long long)atv.tv_sec, ns, se);
++		if (se) return se;
+ 	}
+ 	if (uap->tzp) {
+ 		lck_spin_lock(&tz_slock);
+diff -ruN a/osfmk/kern/clock.c b/osfmk/kern/clock.c
+--- a/osfmk/kern/clock.c
++++ b/osfmk/kern/clock.c
+@@ -848,6 +848,7 @@
+ #endif
+ 
+ 	lck_mtx_unlock(&settime_lock);
++	printf("YN:cs %lld>%lld\n", (long long)oldsecs, (long long)newsecs);
+ }
+ 
+ uint64_t mach_absolutetime_asleep = 0;
+diff -ruN a/bsd/kern/kern_sig.c b/bsd/kern/kern_sig.c
+--- a/bsd/kern/kern_sig.c
++++ b/bsd/kern/kern_sig.c
+@@ -1738,7 +1738,7 @@
+ 		uint32_t n = __atomic_add_fetch(&yukino_wd_ignored, 1U, __ATOMIC_RELAXED);
+ 		yukino_wd_record(target_pid, proc_uniqueid(target_proc), target_proc->p_comm);
+ 		if (n <= 16U) {
+-			printf("YN:wd 0x8badf00d %s[%d] from %s\n",
++			printf("YN:wd %s[%d] %s\n",
+ 			    target_proc->p_comm, target_pid, cur_proc ? cur_proc->p_comm : "?");
+ 			task_t target_task = proc_task(target_proc);
+ 			if (target_task != TASK_NULL) {
+diff -ruN a/osfmk/kern/thread.c b/osfmk/kern/thread.c
+--- a/osfmk/kern/thread.c
++++ b/osfmk/kern/thread.c
+@@ -2683,7 +2683,7 @@
+ 	}
+ 
+ 	/* TODO: show task total runtime (via TASK_ABSOLUTETIME_INFO)? */
+-	printf("%s[%d] t%llu burning CPU (>%d%%/%us)\n", procname, pid, tid, percentage, interval_sec);
++	printf("%s[%d] t%llu CPU>%d%%/%us\n", procname, pid, tid, percentage, interval_sec);
+ 	printf("  cpu:%d%%/%llus %d.%06ds(%d.%06du/%d.%06ds) b=%lld l=%llu%s\n",
+ 	    usage_percent, (lei.lei_last_refill + NSEC_PER_SEC / 2) / NSEC_PER_SEC,
+ 	    thread_total_time.seconds, thread_total_time.microseconds,
+diff -ruN a/bsd/kern/uipc_socket.c b/bsd/kern/uipc_socket.c
+--- a/bsd/kern/uipc_socket.c
++++ b/bsd/kern/uipc_socket.c
+@@ -1910,7 +1910,7 @@
+ 			static uint32_t cnx_diag_cnt = 0;
+ 			if (cnx_diag_cnt < 16) {
+ 				cnx_diag_cnt++;
+-				printf("YN:cnx #%u necp=%d rc=%d af=%d\n", cnx_diag_cnt, necp_attr_err, error, dst ? (int)dst->sa_family : -1);
++				printf("YN:cnx%u %d/%d %d\n", cnx_diag_cnt, necp_attr_err, error, dst ? (int)dst->sa_family : -1);
+ 			}
+ 		}
+ 		{

@@ -1,0 +1,49 @@
+--- a/osfmk/arm64/cpu.c	2026-11-27 00:31:04.895230442 +0800
++++ b/osfmk/arm64/cpu.c	2026-11-27 00:31:04.951993361 +0800
+@@ -680,6 +680,10 @@
+ 	arm_cpu_info_t *cpu_info_p;
+ 
+ 	assert(exception_stack_pointer() != 0);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x52); /* M42: cpu_init entry assert passed */
++#endif
+ 
+ 	if (cdp->cpu_type != CPU_TYPE_ARM64) {
+ 		cdp->cpu_type = CPU_TYPE_ARM64;
+@@ -689,7 +693,15 @@
+ 
+ 		if (cdp == &BootCpuData) {
+ 			do_cpuid();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++			extern void yukino_trace_stage(unsigned);
++			yukino_trace_stage(0x53); /* M42: do_cpuid returned */
++#endif
+ 			do_mvfpid();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++			extern void yukino_trace_stage(unsigned);
++			yukino_trace_stage(0x54); /* M42: do_mvfpid returned */
++#endif
+ 		} else {
+ 			/*
+ 			 * We initialize non-boot CPUs here; the boot CPU is
+@@ -699,11 +711,19 @@
+ 		}
+ 
+ 		do_cacheid();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++		extern void yukino_trace_stage(unsigned);
++		yukino_trace_stage(0x55); /* M42: do_cacheid returned */
++#endif
+ 
+ 		/* ARM_SMP: Assuming identical cpu */
+ 		do_debugid();
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+ 		extern void yukino_trace_stage(unsigned);
++		yukino_trace_stage(0x56); /* M42: do_debugid returned */
++#endif
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++		extern void yukino_trace_stage(unsigned);
+ 		yukino_trace_stage(0x51); /* M40-B: do_cacheid/do_debugid done */
+ #endif
+ 

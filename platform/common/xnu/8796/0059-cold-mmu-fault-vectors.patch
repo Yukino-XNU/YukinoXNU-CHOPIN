@@ -1,0 +1,36 @@
+Cold transition fault vectors before cpu_data/thread initialization.
+
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -895,6 +895,17 @@
+ 	dsb sy
+ 90:
+ #endif
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	/* Cold MMU transition has no cpu_data/thread yet. Its first exception
++	 * must use the bounded bootstrap fault path, not normal thread vectors. */
++	cbnz x21, 91f
++	adrp x0, EXT(LowExceptionVectorBase)@page
++	add x0, x0, EXT(LowExceptionVectorBase)@pageoff
++	add x0, x0, x22
++	sub x0, x0, x23
++	MSR_VBAR_EL1_X0
++91:
++#endif
+ 	// Enable caches, MMU, ROP and JOP
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+ 	MSR_SCTLR_EL1_X0
+@@ -902,6 +913,13 @@
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+ 	cbnz x21, 8f
+ 	yukino_trace_mark 3, 1
++	/* Restore XNU's real vectors immediately after the transition marker. */
++	adrp x16, EXT(ExceptionVectorsBase)@page
++	add x16, x16, EXT(ExceptionVectorsBase)@pageoff
++	add x16, x16, x22
++	sub x16, x16, x23
++	msr vbar_el1, x16
++	isb
+ 8:
+ #endif
+ 

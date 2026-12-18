@@ -1,0 +1,159 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -428,6 +428,138 @@
+ 	return e;
+ }
+ 
++
++static int __attribute__((noinline))
++chopin_ensure_checkpoint_cache(vfs_context_t ctx)
++{
++	vnode_t xvp = NULLVP, cvp = NULLVP;
++	struct vnode_attr xva, cva, sva;
++	unsigned char buf[1024];
++	int de, e, fe, se, resid;
++	off_t pos, xsz;
++
++	e = vnode_open("/System/Library/CoreServices/Checkpoint.xml", FREAD | O_NOFOLLOW, 0, 0, &xvp, ctx);
++	if (e != 0 || xvp == NULLVP)
++		return e ? e : ENOENT;
++
++	VATTR_INIT(&xva);
++	VATTR_WANTED(&xva, va_data_size);
++	VATTR_WANTED(&xva, va_modify_time);
++	e = vnode_getattr(xvp, &xva, ctx);
++	if (e != 0 || !VATTR_IS_SUPPORTED(&xva, va_data_size) || !VATTR_IS_SUPPORTED(&xva, va_modify_time)) {
++		vnode_close(xvp, FREAD, ctx);
++		return e ? e : EINVAL;
++	}
++	xsz = (off_t)xva.va_data_size;
++	if (xsz <= 0 || xsz > 262144) {
++		vnode_close(xvp, FREAD, ctx);
++		return EINVAL;
++	}
++
++	de = chopin_ensure_dir("/private/var/mobile/Library", "Caches", ctx);
++	if (de != 0) {
++		vnode_close(xvp, FREAD, ctx);
++		return de;
++	}
++
++	e = vnode_open("/private/var/mobile/Library/Caches/Checkpoint.plist",
++	    FREAD | FWRITE | O_CREAT | O_NOFOLLOW, 0644, 0, &cvp, ctx);
++	if (e != 0 || cvp == NULLVP) {
++		vnode_close(xvp, FREAD, ctx);
++		return e ? e : EIO;
++	}
++	if (!vnode_isreg(cvp)) {
++		vnode_close(cvp, FREAD | FWRITE, ctx);
++		vnode_close(xvp, FREAD, ctx);
++		return -20;
++	}
++
++	VATTR_INIT(&cva);
++	VATTR_WANTED(&cva, va_uid);
++	VATTR_WANTED(&cva, va_gid);
++	VATTR_WANTED(&cva, va_mode);
++	VATTR_WANTED(&cva, va_data_size);
++	VATTR_WANTED(&cva, va_modify_time);
++	if (vnode_getattr(cvp, &cva, ctx) == 0 &&
++	    VATTR_IS_SUPPORTED(&cva, va_data_size) &&
++	    VATTR_IS_SUPPORTED(&cva, va_modify_time) &&
++	    (off_t)cva.va_data_size == xsz &&
++	    cva.va_modify_time.tv_sec == xva.va_modify_time.tv_sec &&
++	    cva.va_modify_time.tv_nsec == xva.va_modify_time.tv_nsec) {
++		if (cva.va_uid != (uid_t)501 || cva.va_gid != (gid_t)501 || (cva.va_mode & 0777) != 0644)
++			chopin_set_mobile_owner(cvp, 0644, ctx, NULL);
++		vnode_close(cvp, FREAD | FWRITE, ctx);
++		vnode_close(xvp, FREAD, ctx);
++		return 0;
++	}
++
++	e = vnode_setsize(cvp, (off_t)0, 0, ctx);
++	if (e == 0)
++		chopin_set_mobile_owner(cvp, 0644, ctx, &e);
++
++	pos = 0;
++	while (e == 0 && pos < xsz) {
++		int chunk = (xsz - pos > (off_t)sizeof(buf)) ? (int)sizeof(buf) : (int)(xsz - pos);
++		resid = 0;
++		e = vn_rdwr(UIO_READ, xvp, (caddr_t)buf, chunk, pos, UIO_SYSSPACE,
++		    IO_NOAUTH, vfs_context_ucred(ctx), &resid, PROC_NULL);
++		if (e == 0 && resid != 0)
++			e = EIO;
++		if (e == 0) {
++			resid = 0;
++			e = vn_rdwr(UIO_WRITE, cvp, (caddr_t)buf, chunk, pos, UIO_SYSSPACE,
++			    IO_NOAUTH | IO_SYNC, vfs_context_ucred(ctx), &resid, PROC_NULL);
++			if (e == 0 && resid != 0)
++				e = EIO;
++		}
++		pos += chunk;
++	}
++
++	vnode_close(xvp, FREAD, ctx);
++
++	if (e == 0) {
++		fe = VNOP_FSYNC(cvp, MNT_WAIT, ctx);
++		if (fe != 0)
++			e = fe;
++	}
++	if (e == 0) {
++		VATTR_INIT(&sva);
++		VATTR_SET(&sva, va_modify_time, xva.va_modify_time);
++		se = VNOP_SETATTR(cvp, &sva, ctx);
++		if (se != 0)
++			e = se;
++	}
++	if (e == 0) {
++		fe = VNOP_FSYNC(cvp, MNT_WAIT, ctx);
++		if (fe != 0)
++			e = fe;
++	}
++	if (e == 0) {
++		VATTR_INIT(&cva);
++		VATTR_WANTED(&cva, va_data_size);
++		VATTR_WANTED(&cva, va_modify_time);
++		e = vnode_getattr(cvp, &cva, ctx);
++		if (e == 0 && ((off_t)cva.va_data_size != xsz ||
++		    cva.va_modify_time.tv_sec != xva.va_modify_time.tv_sec ||
++		    cva.va_modify_time.tv_nsec != xva.va_modify_time.tv_nsec))
++			e = -12;
++	}
++
++	if (e == 0) {
++		vnode_t pd = vnode_getparent(cvp);
++		if (pd != NULLVP) {
++			(void)VNOP_FSYNC(pd, MNT_WAIT, ctx);
++			mount_t mp = vnode_mount(pd);
++			if (mp != NULL)
++				(void)VFS_SYNC(mp, MNT_WAIT, ctx);
++			vnode_put(pd);
++		}
++	}
++
++	vnode_close(cvp, FREAD | FWRITE, ctx);
++	return e;
++}
++
+ static void __attribute__((noinline))
+ chopin_write_desktop_plists(void)
+ {
+@@ -523,13 +655,15 @@
+ 		vnode_put(dvp);
+ 	}
+ 
++	int ckpt_rc = chopin_ensure_checkpoint_cache(ctx);
++
+ 	chopin_plist_rc = (ok == 4) ? 0 : (last_err ? last_err : -2);
+ 	snprintf(chopin_plist_log, sizeof(chopin_plist_log),
+-	    "pl=%d/%d d=%d,%d,%d o=%ld,%ld,%ld,%ld e=%d,%d,%d,%d t=%d a=%d f=%d,%d,%d",
++	    "pl=%d/%d d=%d,%d,%d o=%ld,%ld,%ld,%ld e=%d,%d,%d,%d t=%d a=%d f=%d,%d,%d ckpt=%d",
+ 	    chopin_plist_rc, ok, derr[0], derr[1], derr[2],
+ 	    old_sz[0], old_sz[1], old_sz[2], old_sz[3],
+ 	    ferr[0], ferr[1], ferr[2], ferr[3],
+-	    last_trunc, last_attr, last_fsync, dsync, msync);
++	    last_trunc, last_attr, last_fsync, dsync, msync, ckpt_rc);
+ 	printf("%s\n", chopin_plist_log);
+ }
+ 

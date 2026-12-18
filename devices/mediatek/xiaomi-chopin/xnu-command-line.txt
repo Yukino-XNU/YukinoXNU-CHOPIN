@@ -1,0 +1,1 @@
+-v debug=0x8 keepsyms=1 -noprogress cpus=8 yukino-irq-test=1 rd=md0 yukino-test-init=1 yukino-no-rtc=1 yukino-storage-probe=1 yukino-root-partition=super

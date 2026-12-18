@@ -1,0 +1,26 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -357,6 +357,7 @@
+ static char chopin_plist_log[128];
+ 
+ const char *chopin_desktop_log(void);
++void chopin_print_diag_summary(void);
+ 
+ #pragma clang attribute push(__attribute__((minsize)), apply_to = function)
+ 
+@@ -364,6 +365,15 @@
+ chopin_desktop_log(void)
+ {
+ 	return chopin_plist_log[0] ? chopin_plist_log : "pl:unset";
++}
++
++void
++chopin_print_diag_summary(void)
++{
++	extern void yukino_iokit_busy_summary(char *buf, size_t cap);
++	char ibuf[256];
++	yukino_iokit_busy_summary(ibuf, sizeof(ibuf));
++	printf("IOKIT_STAT %s\n", ibuf);
+ }
+ 
+ static void __attribute__((noinline))

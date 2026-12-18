@@ -1,0 +1,48 @@
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -1084,6 +1084,7 @@
+  * alignment or length, or an explicit request that the entry be fully expanded), we
+  * hand off to arm_vm_page_granular_helper to deal with the L3 chunk of the logic.
+  */
++static pmap_paddr_t yukino_boot_fb_pa = 0;
+ static void
+ arm_vm_page_granular_prot(vm_offset_t start, unsigned long size, pmap_paddr_t pa_offset,
+     int tte_prot_XN, int pte_prot_APX, int pte_prot_XN,
+@@ -1117,10 +1118,13 @@
+ 			tte2 = arm_kva_to_tte(align_start);
+ 
+ 			if ((pa >= gPhysBase) && (pa < real_avail_end)) {
++				unsigned attr = (!kva_active && pa == 0x78000000ULL &&
++				    yukino_boot_fb_pa >= 0x78000000ULL && yukino_boot_fb_pa < 0x7A000000ULL) ?
++				    CACHE_ATTRINDX_WRITECOMB : CACHE_ATTRINDX_WRITEBACK;
+ 				tmplate = (pa & ARM_TTE_BLOCK_L2_MASK) | ARM_TTE_TYPE_BLOCK
+ 				    | ARM_TTE_VALID | ARM_TTE_BLOCK_AF | ARM_TTE_BLOCK_NX
+ 				    | ARM_TTE_BLOCK_AP(pte_prot_APX) | ARM_TTE_BLOCK_SH(SH_OUTER_MEMORY)
+-				    | ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_WRITEBACK);
++				    | ARM_TTE_BLOCK_ATTRINDX(attr);
+ 
+ #if __ARM_KERNEL_PROTECT__
+ 				tmplate = tmplate | ARM_TTE_BLOCK_NG;
+@@ -1929,6 +1933,7 @@
+ 	 */
+ 	gVirtBase = args->virtBase;
+ 	gPhysBase = args->physBase;
++	yukino_boot_fb_pa = args->Video.v_baseAddr;
+ #if KASAN
+ 	real_phys_size = args->memSize + (shadow_ptop - shadow_pbase);
+ #else
+@@ -2479,7 +2484,14 @@
+ 				    ARM_PTE_SH(SH_OUTER_MEMORY) |
+ 				    ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB) |
+ 				    ARM_PTE_AP(AP_RWNA) | ARM_PTE_NX;
++				__asm__ volatile("dc civac, %0" :: "r"(&l3[idx]) : "memory");
+ 			}
++			__asm__ volatile(
++			    "dsb sy\n\t"
++			    "tlbi vmalle1is\n\t"
++			    "dsb sy\n\t"
++			    "isb"
++			    ::: "memory");
+ 			yukino_chopin_fb_va = fb_va;
+ 			virtual_space_start = fb_va + fb_size;
+ 		}

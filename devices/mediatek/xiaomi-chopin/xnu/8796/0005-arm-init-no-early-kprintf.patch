@@ -1,0 +1,10 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -582,7 +582,6 @@
+     yukino_trace_stage(0x21);
+ #endif
+ 	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
+-	kprintf("kprintf initialized\n");
+ 
+ 	serialmode = 0;
+ 	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {

@@ -1,0 +1,11 @@
+--- a/application/main.c
++++ b/application/main.c
+@@ -220,7 +220,7 @@
+     line[sizeof("YukinoXNU: XNU early stage=")] = "0123456789abcdef"[stage & 15];
+     lk_simplefb_puts(line, &framebuffer_console);
+     if (stage == 0x30) xnu_trace_marker(1, 0x0000ff00u);
+-    if ((stage >= 0xfb && stage <= 0xfd) || (stage >= 0xe0 && stage <= 0xe3) || stage==0x42) {
++    if ((stage >= 0xfb && stage <= 0xfd) || (stage >= 0xe0 && stage <= 0xe3) || stage==0x42 || stage == 0x12) {
+         char values[] = "A=0000000000000000 B=0000000000000000 C=0000000000000000\n";
+         trace_hex(values+2, esr); trace_hex(values+21, elr); trace_hex(values+40, far);
+         lk_simplefb_puts(values, &framebuffer_console);

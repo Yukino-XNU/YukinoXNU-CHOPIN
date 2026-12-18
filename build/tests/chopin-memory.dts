@@ -1,0 +1,44 @@
+/dts-v1/;
+
+/* Offline fixture for the chopin memory-map test.
+ *
+ * It mirrors the shape of the handset's captured live FDT (root cells 2/2, a
+ * single 8 GiB memory node at 0x40000000, /reserved-memory carveouts with
+ * reg properties) and adds one allocation stub that carries size/alloc-ranges
+ * but no reg, which the device policy must count as dynamic and must NOT
+ * reserve.  This file is a test fixture, not a device description. */
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	model = "YukinoXNU chopin memory fixture";
+	compatible = "mediatek,MT6893";
+
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x2 0x0>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		framebuffer@77a20000 {
+			reg = <0x0 0x77a20000 0x0 0x27e0000>;
+			compatible = "mediatek,framebuffer";
+			no-map;
+		};
+
+		pstore@48090000 {
+			reg = <0x0 0x48090000 0x0 0xe0000>;
+			no-map;
+		};
+
+		dynamic-pool {
+			size = <0x100000>;
+			alignment = <0x1000>;
+			alloc-ranges = <0x0 0x50000000 0x0 0x100000>;
+		};
+	};
+};

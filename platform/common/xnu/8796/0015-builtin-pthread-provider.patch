@@ -1,0 +1,152 @@
+Adapted from ios-sweet built-in libpthread integration.
+MIT License
+
+Copyright (c) 2026 dipa-studio
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+diff --git a/bsd/conf/files b/bsd/conf/files
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -361,6 +361,9 @@
+ bsd/security/audit/audit_worker.c		optional config_audit
+ 
+ bsd/pthread/pthread_shims.c		standard
++bsd/pthread/yukino_pthread_init.c	standard
++bsd/pthread/yukino_pthread_support.c	standard
++bsd/pthread/yukino_pthread_synch.c	standard
+ bsd/pthread/pthread_priority.c		standard
+ bsd/pthread/pthread_workqueue.c		standard
+ 
+diff --git a/bsd/conf/Makefile.template b/bsd/conf/Makefile.template
+--- a/bsd/conf/Makefile.template
++++ b/bsd/conf/Makefile.template
+@@ -43,6 +43,15 @@
+ 	-DBSD_KERNEL_PRIVATE -DLP64_DEBUG=0 \
+         -Warray-bounds-pointer-arithmetic
+ SFLAGS+= -include meta_features.h
++
++# This provider is built into YukinoXNU; other boards use their normal kext.
++ifeq ($(CURRENT_MACHINE_CONFIG),VMAPPLE)
++YUKINO_PTHREAD_ROOT = $(SRCROOT)/bsd/pthread/yukino_provider
++YUKINO_PTHREAD_INC = -I$(YUKINO_PTHREAD_ROOT) -I$(YUKINO_PTHREAD_ROOT)/private -I$(YUKINO_PTHREAD_ROOT)/include
++yukino_pthread_init.o_INCFLAGS = $(YUKINO_PTHREAD_INC)
++yukino_pthread_support.o_INCFLAGS = $(YUKINO_PTHREAD_INC)
++yukino_pthread_synch.o_INCFLAGS = $(YUKINO_PTHREAD_INC)
++endif
+ 
+ #
+ # Directories for mig generated files
+diff --git a/bsd/sys/pthread_internal.h b/bsd/sys/pthread_internal.h
+--- a/bsd/sys/pthread_internal.h
++++ b/bsd/sys/pthread_internal.h
+@@ -34,7 +34,12 @@
+ 
+ struct ksyn_waitq_element {
+ #if __LP64__
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	/* libpthread-514.100.2 includes the trailing kwe_uth pointer. */
++	char opaque[56];
++#else
+ 	char opaque[48];
++#endif
+ #else
+ 	char opaque[32];
+ #endif
+diff --git a/bsd/pthread/yukino_pthread_compat.h b/bsd/pthread/yukino_pthread_compat.h
+new file mode 100644
+--- /dev/null
++++ b/bsd/pthread/yukino_pthread_compat.h
+@@ -0,0 +1,25 @@
++/*
++ * Compile the matching libpthread provider with its kext view of BSD headers.
++ * It owns its full ksyn_waitq_element layout; the kernel's opaque counterpart
++ * reserves this layout. All communication with private BSD state uses callbacks.
++ */
++#ifndef YUKINO_PTHREAD_COMPAT_H
++#define YUKINO_PTHREAD_COMPAT_H
++#undef BSD_KERNEL_PRIVATE
++#undef XNU_KERNEL_PRIVATE
++#define __PTHREAD_EXPOSE_INTERNALS__ 1
++#define NEEDS_SCHED_CALL_T 1
++
++/* The seven-argument kext API forwards to the eight-argument kernel vm_fault. */
++#define vm_fault vm_fault_external
++
++/* Avoid collisions with the kernel side of the callback interface. */
++#define pthread_kern yukino_pthread_kern
++#define current_uthread yukino_pthread_current_uthread
++#define pthread_start yukino_pthread_start
++#define pthread_stop yukino_pthread_stop
++
++/* os/log passes &__dso_handle as the containing Mach-O image address. */
++extern void *yukino_pthread_log_image __asm("__mh_execute_header");
++#define __dso_handle yukino_pthread_log_image
++#endif
+diff --git a/bsd/pthread/yukino_pthread_init.c b/bsd/pthread/yukino_pthread_init.c
+new file mode 100644
+--- /dev/null
++++ b/bsd/pthread/yukino_pthread_init.c
+@@ -0,0 +1,26 @@
++/* Built-in provider: Apple libpthread-514.100.2, paired with xnu-8796.141.3. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_pthread_compat.h"
++#include "yukino_provider/kern/kern_init.c"
++
++/* Keep the provider's full layout within the kernel's reserved storage. */
++_Static_assert(sizeof(struct ksyn_waitq_element) == 56,
++    "update YukinoXNU ksyn storage in sys/pthread_internal.h");
++
++/* Restore the startup interface after compiling the provider's kext code. */
++#define XNU_KERNEL_PRIVATE 1
++#include <kern/startup.h>
++#include <pexpert/pexpert.h>
++
++__startup_func
++static void
++yukino_pthread_register(void)
++{
++    kern_return_t kr = yukino_pthread_start(NULL, NULL);
++    if (kr != KERN_SUCCESS || yukino_pthread_kern == NULL) {
++        panic("YukinoXNU: pthread provider registration failed: %d", kr);
++    }
++    kprintf("YukinoXNU pthread: libpthread-514.100.2 registered\n");
++}
++STARTUP(EARLY_BOOT, STARTUP_RANK_SECOND, yukino_pthread_register);
++#endif /* YUKINO_EXPERIMENTAL_CLANG */
+diff --git a/bsd/pthread/yukino_pthread_support.c b/bsd/pthread/yukino_pthread_support.c
+new file mode 100644
+--- /dev/null
++++ b/bsd/pthread/yukino_pthread_support.c
+@@ -0,0 +1,5 @@
++/* Built-in provider: Apple libpthread-514.100.2, paired with xnu-8796.141.3. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_pthread_compat.h"
++#include "yukino_provider/kern/kern_support.c"
++#endif /* YUKINO_EXPERIMENTAL_CLANG */
+diff --git a/bsd/pthread/yukino_pthread_synch.c b/bsd/pthread/yukino_pthread_synch.c
+new file mode 100644
+--- /dev/null
++++ b/bsd/pthread/yukino_pthread_synch.c
+@@ -0,0 +1,5 @@
++/* Built-in provider: Apple libpthread-514.100.2, paired with xnu-8796.141.3. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_pthread_compat.h"
++#include "yukino_provider/kern/kern_synch.c"
++#endif /* YUKINO_EXPERIMENTAL_CLANG */

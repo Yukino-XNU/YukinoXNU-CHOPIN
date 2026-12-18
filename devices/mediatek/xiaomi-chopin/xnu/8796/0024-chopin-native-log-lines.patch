@@ -1,0 +1,86 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -42,6 +42,7 @@
+ #include <prng/random.h>
+ #include <kern/ecc.h>
+ #include <machine/machine_routines.h>
++#include <console/video_console.h>
+ #include <machine/commpage.h>
+ #include <machine/config.h>
+ #if HIBERNATION
+@@ -333,6 +334,14 @@
+  *		Routine:		arm_init
+  *		Function:		Runs on the boot CPU, once, on entry from iBoot.
+  */
++
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++static void
++yukino_vc_line(const char *s)
++{
++	while (*s) vcputc(*s++);
++}
++#endif
+ 
+ __startup_func
+ void
+@@ -622,9 +631,15 @@
+ 		disableConsoleOutput = FALSE;     /* Allow printfs to happen */
+ 	}
+ 	PE_create_console();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_vc_line("XNU: native video console ready\n");
++#endif
+ 
+ 	/* setup console output */
+ 	PE_init_printf(FALSE);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_vc_line("XNU: PE_init_printf done\n");
++#endif
+ 
+ #if __arm64__
+ #if DEBUG
+@@ -633,8 +648,14 @@
+ #endif
+ 
+ 	cpu_machine_idle_init(TRUE);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_vc_line("XNU: cpu_machine_idle_init done\n");
++#endif
+ 
+ 	PE_init_platform(TRUE, &BootCpuData);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_vc_line("XNU: PE_init_platform done\n");
++#endif
+ 
+ #if __arm64__
+ 	extern bool cpu_config_correct;
+@@ -643,6 +664,9 @@
+ 	}
+ 
+ 	ml_map_cpu_pio();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_vc_line("XNU: ml_map_cpu_pio done\n");
++#endif
+ 
+ #if APPLE_ARM64_ARCH_FAMILY
+ 	configure_late_apple_regs();
+@@ -651,6 +675,9 @@
+ #endif
+ 
+ 	cpu_timebase_init(TRUE);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_vc_line("XNU: cpu_timebase_init done\n");
++#endif
+ 
+ #if KPERF
+ 	/* kptimer_curcpu_up() must be called after cpu_timebase_init */
+@@ -658,6 +685,9 @@
+ #endif /* KPERF */
+ 
+ 	PE_init_cpu();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_vc_line("XNU: PE_init_cpu done\n");
++#endif
+ 	fiq_context_init(TRUE);
+ 
+ 

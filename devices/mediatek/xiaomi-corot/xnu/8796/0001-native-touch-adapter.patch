@@ -1,0 +1,11 @@
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -125,6 +125,8 @@
+ libkern/yukino/display.c optional crypto
+ libkern/yukino/layout.c optional crypto
+ libkern/yukino/blit.c optional crypto
++libkern/yukino/xnu_touch.c		standard
++libkern/yukino/xnu_buttons.c		standard
+ libkern/yukino/mediatek.c		standard
+ libkern/yukino/goodix.c		standard
+ libkern/yukino/pmif.c		standard

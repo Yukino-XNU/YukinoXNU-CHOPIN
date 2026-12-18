@@ -1,0 +1,63 @@
+{
+  "sources": {
+    "apfs": {
+      "repository": "https://github.com/sgan81/apfs-fuse.git",
+      "commit": "66b86bd525e8cb90f9012543be89b1f092b75cf3",
+      "directory": "apfs-fuse-source"
+    },
+    "lzfse": {
+      "repository": "https://github.com/lzfse/lzfse.git",
+      "commit": "e634ca58b4821d9f3d560cdc6df5dec02ffc93fd",
+      "directory": "lzfse-source"
+    },
+    "hfsplus": {
+      "repository": "https://github.com/planetbeing/libdmg-hfsplus.git",
+      "commit": "7ac55ec64c96f7800d9818ce64c79670e7f02b67",
+      "directory": "libdmg-hfsplus-source"
+    }
+  },
+  "packages": [
+    {
+      "package": "cmake",
+      "version": "3.28.3-1build7",
+      "path": "pool/main/c/cmake/cmake_3.28.3-1build7_amd64.deb",
+      "sha256": "4b0a7f8c0daf27b26b46997d994ae5d1ee7a3d11dfcda9f7627bb1462c162295"
+    },
+    {
+      "package": "cmake-data",
+      "version": "3.28.3-1build7",
+      "path": "pool/main/c/cmake/cmake-data_3.28.3-1build7_all.deb",
+      "sha256": "20a3b644211ce82f35c24f1f5052199adeb0ac159978a8740fd6c0959611557f"
+    },
+    {
+      "package": "libfuse3-dev",
+      "version": "3.14.0-5build1",
+      "path": "pool/main/f/fuse3/libfuse3-dev_3.14.0-5build1_amd64.deb",
+      "sha256": "cfa8460d23b5143d14bb336b3008784df72a5e9fc32057ec1dc85beadca9aecb"
+    },
+    {
+      "package": "libfuse3-3",
+      "version": "3.14.0-5build1",
+      "path": "pool/main/f/fuse3/libfuse3-3_3.14.0-5build1_amd64.deb",
+      "sha256": "3042159c6d7d4dcb3df9d49cd21e49ecb57f4ba8c4153a72102f512a4fc534a2"
+    },
+    {
+      "package": "hfsprogs",
+      "version": "540.1.linux3-5build3",
+      "path": "pool/universe/h/hfsprogs/hfsprogs_540.1.linux3-5build3_amd64.deb",
+      "sha256": "21aab68916cdba913b8571f1d83285f958878d2378255ee87a225575b917b77f"
+    },
+    {
+      "package": "librhash0",
+      "version": "1.4.3-3build1",
+      "path": "pool/main/r/rhash/librhash0_1.4.3-3build1_amd64.deb",
+      "sha256": "e9ee69963ff1a56378b9c5ffdd21ea0feaec9647c522349b7612b25103490528"
+    },
+    {
+      "package": "libjsoncpp25",
+      "version": "1.9.5-6build1",
+      "path": "pool/main/libj/libjsoncpp/libjsoncpp25_1.9.5-6build1_amd64.deb",
+      "sha256": "8efea5b75952f3ad1c40e6b5b31de687c297ea29f87f8b63efebb55e13467211"
+    }
+  ]
+}

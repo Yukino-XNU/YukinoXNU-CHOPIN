@@ -1,0 +1,269 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -354,23 +354,90 @@
+ #endif
+ 
+ int chopin_plist_rc = -99;
+-static void chopin_mkdir(const char *parent_path, const char *name, vfs_context_t ctx)
+-{
++static char chopin_plist_log[128];
++
++const char *chopin_desktop_log(void);
++
++#pragma clang attribute push(__attribute__((minsize)), apply_to = function)
++
++const char *
++chopin_desktop_log(void)
++{
++	return chopin_plist_log[0] ? chopin_plist_log : "pl:unset";
++}
++
++static void __attribute__((noinline))
++chopin_set_mobile_owner(vnode_t vp, mode_t mode, vfs_context_t ctx, int *errp)
++{
++	struct vnode_attr va;
++	VATTR_INIT(&va);
++	VATTR_SET(&va, va_uid, 501);
++	VATTR_SET(&va, va_gid, 501);
++	VATTR_SET(&va, va_mode, mode);
++	int e = vnode_setattr(vp, &va, ctx);
++	if (e != 0 && errp)
++		*errp = e;
++}
++
++static int __attribute__((noinline))
++chopin_ensure_dir(const char *parent_path, const char *name, vfs_context_t ctx)
++{
++	char full[96];
+ 	vnode_t p = NULLVP, c = NULLVP;
+-	if (vnode_lookup(parent_path, 0, &p, ctx) != 0 || !p) return;
+ 	struct componentname cn;
+-	memset(&cn, 0, sizeof(cn));
+-	cn.cn_nameiop = CREATE; cn.cn_flags = ISLASTCN;
+-	cn.cn_nameptr = cn.cn_pnbuf = __DECONST(char *, name);
+-	cn.cn_namelen = (int)strlen(name); cn.cn_pnlen = cn.cn_namelen + 1;
+ 	struct vnode_attr va;
+-	VATTR_INIT(&va); VATTR_SET(&va, va_type, VDIR); VATTR_SET(&va, va_mode, 0755); VATTR_SET(&va, va_uid, 501); VATTR_SET(&va, va_gid, 501);
+-	if (VNOP_MKDIR(p, &c, &cn, &va, ctx) == 0 && c) vnode_put(c);
++	int e, nlen = (int)strlen(name);
++
++	snprintf(full, sizeof(full), "%s/%s", parent_path, name);
++	if (vnode_lookup(full, VNODE_LOOKUP_NOFOLLOW, &c, ctx) == 0 && c != NULLVP) {
++		e = vnode_isdir(c) ? 0 : ENOTDIR;
++		if (e == 0) {
++			VATTR_INIT(&va);
++			VATTR_WANTED(&va, va_uid);
++			VATTR_WANTED(&va, va_mode);
++			if (vnode_getattr(c, &va, ctx) != 0 ||
++			    va.va_uid != (uid_t)501 || (va.va_mode & 0755) != 0755)
++				chopin_set_mobile_owner(c, 0755, ctx, NULL);
++		}
++		vnode_put(c);
++		return e;
++	}
++	e = vnode_lookup(parent_path, VNODE_LOOKUP_NOFOLLOW, &p, ctx);
++	if (e != 0 || p == NULLVP)
++		return e ? e : ENOENT;
++	bzero(&cn, sizeof(cn));
++	cn.cn_nameiop = CREATE;
++	cn.cn_flags = ISLASTCN;
++	cn.cn_pnbuf = (char *)(uintptr_t)name;
++	cn.cn_pnlen = nlen + 1;
++	cn.cn_nameptr = (char *)(uintptr_t)name;
++	cn.cn_namelen = nlen;
++	VATTR_INIT(&va);
++	VATTR_SET(&va, va_type, VDIR);
++	VATTR_SET(&va, va_mode, 0755);
++	VATTR_SET(&va, va_uid, 501);
++	VATTR_SET(&va, va_gid, 501);
++	e = VNOP_MKDIR(p, &c, &cn, &va, ctx);
++	if (e == 0 && c != NULLVP) {
++		(void)VNOP_FSYNC(c, MNT_WAIT, ctx);
++		vnode_put(c);
++	}
++	cache_purge_negatives(p);
++	(void)VNOP_FSYNC(p, MNT_WAIT, ctx);
+ 	vnode_put(p);
+-}
+-
+-static void chopin_write_desktop_plists(void)
+-{
++	return e;
++}
++
++static void __attribute__((noinline))
++chopin_write_desktop_plists(void)
++{
++	int desk = 1;
++	(void)PE_parse_boot_argn("yukino-desktop", &desk, sizeof(desk));
++	if (desk == 0) {
++		chopin_plist_rc = 0;
++		snprintf(chopin_plist_log, sizeof(chopin_plist_log), "pl:skip0");
++		return;
++	}
+ 	static const unsigned char p0[] = { 0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd4, 0x01, 0x02, 0x03, 0x04, 0x05, 0x05, 0x06, 0x07, 0x59, 0x53, 0x65, 0x74, 0x75, 0x70, 0x44, 0x6f, 0x6e, 0x65, 0x5f, 0x10, 0x15, 0x53, 0x65, 0x74, 0x75, 0x70, 0x46, 0x69, 0x6e, 0x69, 0x73, 0x68, 0x65, 0x64, 0x41, 0x6c, 0x6c, 0x53, 0x74, 0x65, 0x70, 0x73, 0x5c, 0x53, 0x65, 0x74, 0x75, 0x70, 0x56, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x5f, 0x10, 0x13, 0x64, 0x61, 0x65, 0x6d, 0x6f, 0x6e, 0x69, 0x7a, 0x65, 0x4e, 0x65, 0x65, 0x64, 0x73, 0x54, 0x6f, 0x52, 0x75, 0x6e, 0x09, 0x10, 0x0b, 0x08, 0x08, 0x11, 0x1b, 0x33, 0x40, 0x56, 0x57, 0x59, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5a };
+ 	static const unsigned char p1[] = { 0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd7, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x5f, 0x10, 0x1d, 0x53, 0x68, 0x6f, 0x75, 0x6c, 0x64, 0x52, 0x75, 0x6e, 0x44, 0x69, 0x61, 0x67, 0x6e, 0x6f, 0x73, 0x74, 0x69, 0x63, 0x73, 0x4d, 0x69, 0x6e, 0x69, 0x42, 0x75, 0x64, 0x64, 0x79, 0x5f, 0x10, 0x16, 0x53, 0x68, 0x6f, 0x75, 0x6c, 0x64, 0x52, 0x75, 0x6e, 0x48, 0x53, 0x41, 0x32, 0x4d, 0x69, 0x6e, 0x69, 0x42, 0x75, 0x64, 0x64, 0x79, 0x5f, 0x10, 0x1e, 0x53, 0x68, 0x6f, 0x75, 0x6c, 0x64, 0x52, 0x75, 0x6e, 0x4b, 0x65, 0x79, 0x63, 0x68, 0x61, 0x69, 0x6e, 0x53, 0x79, 0x6e, 0x63, 0x4d, 0x69, 0x6e, 0x69, 0x42, 0x75, 0x64, 0x64, 0x79, 0x5f, 0x10, 0x16, 0x53, 0x68, 0x6f, 0x75, 0x6c, 0x64, 0x52, 0x75, 0x6e, 0x4d, 0x65, 0x73, 0x61, 0x4d, 0x69, 0x6e, 0x69, 0x42, 0x75, 0x64, 0x64, 0x79, 0x5f, 0x10, 0x19, 0x53, 0x68, 0x6f, 0x75, 0x6c, 0x64, 0x52, 0x75, 0x6e, 0x50, 0x61, 0x79, 0x6d, 0x65, 0x6e, 0x74, 0x4d, 0x69, 0x6e, 0x69, 0x42, 0x75, 0x64, 0x64, 0x79, 0x5f, 0x10, 0x1a, 0x53, 0x68, 0x6f, 0x75, 0x6c, 0x64, 0x52, 0x75, 0x6e, 0x53, 0x74, 0x61, 0x6e, 0x64, 0x61, 0x72, 0x64, 0x4d, 0x69, 0x6e, 0x69, 0x42, 0x75, 0x64, 0x64, 0x79, 0x5f, 0x10, 0x11, 0x53, 0x69, 0x6c, 0x65, 0x6e, 0x74, 0x49, 0x43, 0x44, 0x50, 0x55, 0x70, 0x67, 0x72, 0x61, 0x64, 0x65, 0x08, 0x08, 0x17, 0x37, 0x50, 0x71, 0x8a, 0xa6, 0xc3, 0xd7, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xd8 };
+ 	static const unsigned char p2[] = { 0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd1, 0x01, 0x02, 0x5f, 0x10, 0x36, 0x4c, 0x6f, 0x63, 0x6b, 0x64, 0x6f, 0x77, 0x6e, 0x41, 0x63, 0x74, 0x69, 0x76, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x49, 0x6e, 0x64, 0x69, 0x63, 0x61, 0x74, 0x65, 0x73, 0x43, 0x6c, 0x6f, 0x75, 0x64, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x75, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x41, 0x76, 0x61, 0x69, 0x6c, 0x61, 0x62, 0x6c, 0x65, 0x08, 0x08, 0x0b, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x45 };
+@@ -381,26 +448,92 @@
+ 		{ "/private/var/mobile/Library/Preferences/com.apple.managedconfiguration.notbackedup.plist", p2, (int)sizeof(p2) },
+ 		{ "/private/var/mobile/Library/Preferences/com.apple.springboard.plist", p3, (int)sizeof(p3) },
+ 	};
++	static const char *const dirs[][2] = {
++		{ "/private/var", "mobile" },
++		{ "/private/var/mobile", "Library" },
++		{ "/private/var/mobile/Library", "Preferences" },
++	};
++	_Static_assert(sizeof(p0) <= 260 && sizeof(p1) <= 260 &&
++	    sizeof(p2) <= 260 && sizeof(p3) <= 260, "rbuf");
++
+ 	vfs_context_t ctx = vfs_context_kernel();
+-	chopin_mkdir("/private/var", "mobile", ctx);
+-	chopin_mkdir("/private/var/mobile", "Library", ctx);
+-	chopin_mkdir("/private/var/mobile/Library", "Preferences", ctx);
+-	int ok = 0, last_err = 0;
+-	for (unsigned i = 0; i < sizeof(items) / sizeof(items[0]); ++i) {
++	int derr[3] = { 0, 0, 0 }, ferr[4] = { 0, 0, 0, 0 };
++	long old_sz[4] = { -1, -1, -1, -1 };
++	int last_err = 0, last_trunc = 0, last_attr = 0, last_fsync = 0;
++	int dsync = -1, msync = -1, ok = 0;
++	unsigned char rbuf[260];
++
++	for (int d = 0; d < 3; d++)
++		derr[d] = chopin_ensure_dir(dirs[d][0], dirs[d][1], ctx);
++
++	for (int i = 0; i < 4; i++) {
+ 		vnode_t vp = NULLVP;
+-		int e = vnode_open(items[i].path, FWRITE | O_CREAT | O_TRUNC, 0600, 0, &vp, ctx);
++		int e = vnode_open(items[i].path, FREAD | FWRITE | O_CREAT | O_NOFOLLOW, 0644, 0, &vp, ctx);
+ 		if (e == 0 && vp != NULLVP) {
+-			struct vnode_attr va;
+-			VATTR_INIT(&va); VATTR_SET(&va, va_uid, 501); VATTR_SET(&va, va_gid, 501); VATTR_SET(&va, va_mode, 0600);
+-			(void)vnode_setattr(vp, &va, ctx);
+-			int resid = 0;
+-			e = vn_rdwr(UIO_WRITE, vp, (caddr_t)(uintptr_t)items[i].data, items[i].len, 0, UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), &resid, PROC_NULL);
+-			(void)vnode_close(vp, FWRITE, ctx);
+-			if (e == 0 && resid == 0) ++ok; else last_err = e ? e : -1;
+-		} else { last_err = e; }
+-	}
++			off_t psz = -1;
++			if (vnode_size(vp, &psz, ctx) == 0)
++				old_sz[i] = (long)psz;
++			if (!vnode_isreg(vp)) {
++				e = -20;
++			} else {
++				int te = vnode_setsize(vp, (off_t)0, 0, ctx);
++				if (te != 0)
++					last_trunc = te;
++				chopin_set_mobile_owner(vp, 0644, ctx, &last_attr);
++				int resid = 0;
++				e = vn_rdwr(UIO_WRITE, vp, (caddr_t)(uintptr_t)items[i].data,
++				    items[i].len, 0, UIO_SYSSPACE, IO_NOAUTH | IO_SYNC,
++				    vfs_context_ucred(ctx), &resid, PROC_NULL);
++				if (e == 0 && resid != 0)
++					e = EIO;
++				if (e == 0) {
++					int fe = VNOP_FSYNC(vp, MNT_WAIT, ctx);
++					if (fe != 0)
++						last_fsync = fe;
++					off_t nsz = -1;
++					int rresid = 0;
++					if (vnode_size(vp, &nsz, ctx) != 0 || nsz != items[i].len)
++						e = -10;
++					else if (vn_rdwr(UIO_READ, vp, (caddr_t)rbuf, items[i].len,
++					    0, UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx),
++					    &rresid, PROC_NULL) != 0 || rresid != 0 ||
++					    memcmp(rbuf, items[i].data, (size_t)items[i].len) != 0)
++						e = -11;
++				}
++			}
++			vnode_close(vp, FREAD | FWRITE, ctx);
++		}
++		ferr[i] = e;
++		if (e == 0)
++			ok++;
++		else
++			last_err = e;
++	}
++
++	vnode_t dvp = NULLVP;
++	if (vnode_lookup(items[0].path, VNODE_LOOKUP_NOFOLLOW, &dvp, ctx) == 0 && dvp != NULLVP) {
++		vnode_t pd = vnode_getparent(dvp);
++		if (pd != NULLVP) {
++			dsync = VNOP_FSYNC(pd, MNT_WAIT, ctx);
++			mount_t mp = vnode_mount(pd);
++			if (mp != NULL)
++				msync = VFS_SYNC(mp, MNT_WAIT, ctx);
++			vnode_put(pd);
++		}
++		vnode_put(dvp);
++	}
++
+ 	chopin_plist_rc = (ok == 4) ? 0 : (last_err ? last_err : -2);
+-}
++	snprintf(chopin_plist_log, sizeof(chopin_plist_log),
++	    "pl=%d/%d d=%d,%d,%d o=%ld,%ld,%ld,%ld e=%d,%d,%d,%d t=%d a=%d f=%d,%d,%d",
++	    chopin_plist_rc, ok, derr[0], derr[1], derr[2],
++	    old_sz[0], old_sz[1], old_sz[2], old_sz[3],
++	    ferr[0], ferr[1], ferr[2], ferr[3],
++	    last_trunc, last_attr, last_fsync, dsync, msync);
++	printf("%s\n", chopin_plist_log);
++}
++
++#pragma clang attribute pop
+ 
+ /*
+  * Initialization code.
+@@ -522,7 +655,7 @@
+  * of the tro_ucred field so that the uthread structure can be
+  * used like any other.
+  */
+-void
++void __attribute__((minsize))
+ bsd_init(void)
+ {
+ 	struct uthread *ut;
+@@ -1114,7 +1247,7 @@
+ 	bsd_init_kprintf("done\n");
+ }
+ 
+-void
++void __attribute__((minsize))
+ bsdinit_task(void)
+ {
+ 	proc_t p = current_proc();
+@@ -1145,7 +1278,7 @@
+ 	lock_trace = 1;
+ }
+ 
+-kern_return_t
++kern_return_t __attribute__((minsize))
+ bsd_autoconf(void)
+ {
+ 	kprintf("bsd_autoconf: calling kminit\n");
+@@ -1205,7 +1338,7 @@
+ 	return IOSetRecoveryBoot(mode, volume_uuid, reboot);
+ }
+ 
+-void
++void __attribute__((minsize))
+ bsd_utaskbootstrap(void)
+ {
+ 	thread_t thread;
+@@ -1243,7 +1376,7 @@
+ 	task_clear_return_wait(get_threadtask(thread), TCRW_CLEAR_ALL_WAIT);
+ }
+ 
+-static void
++static void __attribute__((minsize))
+ parse_bsd_args(void)
+ {
+ 	char namep[48];
+@@ -1595,7 +1728,7 @@
+ }
+ #endif // CONFIG_BASESYSTEMROOT
+ 
+-void
++void __attribute__((minsize))
+ bsd_exec_setup(int scale)
+ {
+ 	switch (scale) {

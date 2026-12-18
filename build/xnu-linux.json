@@ -1,0 +1,162 @@
+{
+  "host": "Linux x86_64; Ubuntu 24.04/glibc 2.39 reference environment",
+  "sources": {
+    "mig": {
+      "repository": "https://github.com/markmentovai/bootstrap_cmds.git",
+      "commit": "f337e600741638896fb6056ce87c6479f74b89a3",
+      "directory": "bootstrap-cmds-source"
+    },
+    "cctools": {
+      "repository": "https://github.com/tpoechtrager/cctools-port.git",
+      "commit": "e101a6940dcb5988808a16626bc43851f00dc05f",
+      "directory": "cctools-source"
+    },
+    "iig": {
+      "repository": "https://github.com/PureDarwin/iig-tools.git",
+      "commit": "28010c688caab7eb5400b9c98faa5b1e538e0108",
+      "directory": "iig-source"
+    },
+    "unifdef": {
+      "repository": "https://github.com/fanf2/unifdef.git",
+      "commit": "99d17074b9ba66cc9da2ce60fb29c6b1beb0370a",
+      "directory": "unifdef-source"
+    },
+    "availability": {
+      "repository": "https://github.com/apple-oss-distributions/AvailabilityVersions.git",
+      "commit": "f3b52ca75ee842a8ac593bd7b03f9f4768c15755",
+      "directory": "availability-121"
+    },
+    "libplatform": {
+      "repository": "https://github.com/apple-oss-distributions/libplatform.git",
+      "commit": "c7b97b198e8329813fd9ca7fe122a82c2cffc109",
+      "directory": "libplatform-source"
+    },
+    "libdispatch": {
+      "repository": "https://github.com/apple-oss-distributions/libdispatch.git",
+      "commit": "cdb61e93e803d0093635f356753a9a30c09836db",
+      "directory": "libdispatch-source"
+    },
+    "libpthread": {
+      "repository": "https://github.com/apple-oss-distributions/libpthread.git",
+      "commit": "a6c70ca0e544347a0377babf748f831577ec24f9",
+      "directory": "libpthread-514-source"
+    },
+    "bearssl": {
+      "repository": "https://www.bearssl.org/git/BearSSL",
+      "commit": "7bea48e5e850ab4cafbe68d3765cdaba13a86d6f",
+      "directory": "bearssl-source"
+    },
+    "hfs": {
+      "repository": "https://github.com/apple-oss-distributions/hfs.git",
+      "commit": "31d5ec238dfab485e78a9a30b8b92d13e8914f03",
+      "directory": "hfs-627-source"
+    },
+    "iohid": {
+      "repository": "https://github.com/apple-oss-distributions/IOHIDFamily.git",
+      "commit": "2365347f5147a1e2a46de21acd08d27fe0906e85",
+      "directory": "iohid-1915-source",
+      "files": {
+        "AppleHIDUsageTables.h": "IOHIDFamily/AppleHIDUsageTables.h",
+        "IOHIDDeviceKeys.h": "IOHIDFamily/IOHIDDeviceKeys.h",
+        "IOHIDDeviceTypes.h": "IOHIDFamily/IOHIDDeviceTypes.h",
+        "IOHIDEvent.cpp": "IOHIDFamily/IOHIDEvent.cpp",
+        "IOHIDEvent.h": "IOHIDFamily/IOHIDEvent.h",
+        "IOHIDEventData.h": "IOHIDFamily/IOHIDEventData.h",
+        "IOHIDEventFieldDefs.h": "IOHIDFamily/IOHIDEventFieldDefs.h",
+        "IOHIDEventMacroDefs.h": "IOHIDFamily/IOHIDEventMacroDefs.h",
+        "IOHIDEventServiceKeys.h": "IOHIDFamily/IOHIDEventServiceKeys.h",
+        "IOHIDEventServiceKeys_Private.h": "IOHIDFamily/IOHIDEventServiceKeys_Private.h",
+        "IOHIDEventServiceQueue.cpp": "IOHIDFamily/IOHIDEventServiceQueue.cpp",
+        "IOHIDEventServiceQueue.h": "IOHIDFamily/IOHIDEventServiceQueue.h",
+        "IOHIDEventServiceTypes.h": "IOHIDFamily/IOHIDEventServiceTypes.h",
+        "IOHIDEventServiceUserClient.cpp": "IOHIDFamily/IOHIDEventServiceUserClient.cpp",
+        "IOHIDEventServiceUserClient.h": "IOHIDFamily/IOHIDEventServiceUserClient.h",
+        "IOHIDEventStructDefs.h": "IOHIDFamily/IOHIDEventStructDefs.h",
+        "IOHIDEventTypes.h": "IOHIDFamily/IOHIDEventTypes.h",
+        "IOHIDFamilyTrace.h": "IOHIDFamily/IOHIDFamilyTrace.h",
+        "IOHIDKeys.h": "IOHIDFamily/IOHIDKeys.h",
+        "IOHIDParameter.h": "IOHIDSystem/IOKit/hidsystem/IOHIDParameter.h",
+        "IOHIDPrivateKeys.h": "IOHIDFamily/IOHIDPrivateKeys.h",
+        "IOHIDProperties.h": "IOHIDFamily/IOHIDProperties.h",
+        "IOHIDShared.h": "IOHIDSystem/IOKit/hidsystem/IOHIDShared.h",
+        "IOHIDTypes.h": "IOHIDSystem/IOKit/hidsystem/IOHIDTypes.h",
+        "IOHIDUsageTables.h": "IOHIDFamily/IOHIDUsageTables.h",
+        "IOLLEvent.h": "IOHIDSystem/IOKit/hidsystem/IOLLEvent.h",
+        "ev_keymap.h": "IOHIDSystem/IOKit/hidsystem/ev_keymap.h"
+      }
+    }
+  },
+  "packages": [
+    {
+      "package": "clang-18",
+      "version": "1:18.1.3-1ubuntu1",
+      "path": "pool/universe/l/llvm-toolchain-18/clang-18_18.1.3-1ubuntu1_amd64.deb",
+      "sha256": "628b16701014ef7ad648380b20ea74b90dd543857f933b3e34d2fc042783de25"
+    },
+    {
+      "package": "libclang-cpp18",
+      "version": "1:18.1.3-1ubuntu1",
+      "path": "pool/main/l/llvm-toolchain-18/libclang-cpp18_18.1.3-1ubuntu1_amd64.deb",
+      "sha256": "e91eda104813ee0468d145d010a4a4e142401f3f17f9a65596c66d416298d018"
+    },
+    {
+      "package": "libclang-common-18-dev",
+      "version": "1:18.1.3-1ubuntu1",
+      "path": "pool/universe/l/llvm-toolchain-18/libclang-common-18-dev_18.1.3-1ubuntu1_amd64.deb",
+      "sha256": "d41631bb752815a8196261d1030c096591c59678c8adfbf2e6a740a691b49e80"
+    },
+    {
+      "package": "libllvm18",
+      "version": "1:18.1.3-1ubuntu1",
+      "path": "pool/main/l/llvm-toolchain-18/libllvm18_18.1.3-1ubuntu1_amd64.deb",
+      "sha256": "af6197096ce3b89aab86de59f01c1b5feb008b2ae1514a03906c0664edb8b0b1"
+    },
+    {
+      "package": "llvm-18",
+      "version": "1:18.1.3-1ubuntu1",
+      "path": "pool/universe/l/llvm-toolchain-18/llvm-18_18.1.3-1ubuntu1_amd64.deb",
+      "sha256": "139cb82e16e75fcdd4a56562804ff9bfb482b65d0929580d621d28088075a27e"
+    },
+    {
+      "package": "lld-18",
+      "version": "1:18.1.3-1ubuntu1",
+      "path": "pool/universe/l/llvm-toolchain-18/lld-18_18.1.3-1ubuntu1_amd64.deb",
+      "sha256": "c574594d714bf445f4c2323fa99374c05b79be09a3899edbf9d4b7265c9ccc57"
+    },
+    {
+      "package": "tcsh",
+      "version": "6.24.10-4build1",
+      "path": "pool/universe/t/tcsh/tcsh_6.24.10-4build1_amd64.deb",
+      "sha256": "57f5e7814a058f8162149de24b977407ff6075d11615e0b31e43522c32883705"
+    }
+  ],
+  "profile": {
+    "xnu": "xnu-8796.141.3",
+    "architecture": "arm64",
+    "configuration": "RELEASE ARM64 VMAPPLE",
+    "kind": "experimental generic ARM64 source-only core kernel",
+    "kernel_support_archive": false,
+    "allocator_layout_hardening": false,
+    "kpc": false,
+    "kperf": false,
+    "pgo": false,
+    "apple_iommu": false,
+    "public_kdk_kpi_abi": false,
+    "lldb_macros": false,
+    "hardware_boot_verified": false,
+    "apple_hypercalls": false,
+    "paravirtual_ticket_locks": false,
+    "timer_interrupt_route": "GICv3 non-secure Group1 IRQ, virtual timer INTID27",
+    "external_irq_dispatch": false,
+    "ipi_dispatch": true,
+    "corecrypto_provider": false,
+    "bootstrap_random_source": "explicit MT6985 secure-firmware TRNG, otherwise ARM64 FEAT_RNG RNDRRS; bounded stateless hardware output",
+    "image4_provider": false,
+    "amfi_provider": false,
+    "trust_cache_without_providers": "unavailable; loads not supported, queries not found, zero capabilities",
+    "native_video_font": "native iso_font, 12x24 default; vc-font-height=16/24/32",
+    "cpu_startup": "native PSCI CPU_ON and affinity-targeted GICv3 SGIs; homogeneous SMP",
+    "memory_ownership": "hardware capacity clamp with explicit usable extents and retired reserved-hole descriptors",
+    "ios_executable_policy": "explicit iOS mode: native signed root executables, XML entitlements and native page hashes; pinned shared cache; no Apple CMS/Image4 authentication"
+  }
+}

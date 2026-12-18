@@ -1,0 +1,40 @@
+--- a/osfmk/kern/processor.c	2026-11-27 09:48:54.950557013 +0800
++++ b/osfmk/kern/processor.c	2026-11-27 09:48:54.992844064 +0800
+@@ -311,16 +311,12 @@
+ 	yukino_trace_stage(0x66); /* M60: start_state_lock init done */
+ #endif
+ 
+-	s = splsched();
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+ 	extern void yukino_trace_stage(unsigned);
+-	yukino_trace_stage(0x67); /* M60: splsched done, IRQs masked */
++	yukino_trace_stage(0x6C); /* M61: before splsched (DAIF unassumed) */
+ #endif
++	s = splsched();
+ 	pset_lock(pset);
+-#if defined(YUKINO_EXPERIMENTAL_CLANG)
+-	extern void yukino_trace_stage(unsigned);
+-	yukino_trace_stage(0x69); /* M60: pset_lock acquired */
+-#endif
+ 	bit_set(pset->cpu_bitmask, cpu_id);
+ 	bit_set(pset->recommended_bitmask, cpu_id);
+ 	bit_set(pset->primary_map, cpu_id);
+@@ -331,16 +327,12 @@
+ 		pset->cpu_set_low = (cpu_id < pset->cpu_set_low)? cpu_id: pset->cpu_set_low;
+ 		pset->cpu_set_hi = (cpu_id > pset->cpu_set_hi)? cpu_id: pset->cpu_set_hi;
+ 	}
+-#if defined(YUKINO_EXPERIMENTAL_CLANG)
+-	extern void yukino_trace_stage(unsigned);
+-	yukino_trace_stage(0x68); /* M60: bitmap/count updates done, lock held */
+-#endif
+ 	pset_unlock(pset);
++	splx(s);
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+ 	extern void yukino_trace_stage(unsigned);
+-	yukino_trace_stage(0x6A); /* M60: pset_unlock done */
++	yukino_trace_stage(0x6A); /* M61: after splx, IRQ state restored */
+ #endif
+-	splx(s);
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+ 	extern void yukino_trace_stage(unsigned);
+ 	yukino_trace_stage(0x64); /* M59: pset_lock/bitmap section returned */

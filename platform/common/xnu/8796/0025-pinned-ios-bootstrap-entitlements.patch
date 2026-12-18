@@ -1,0 +1,588 @@
+Adapted from ios-sweet XML entitlement integration; pinned policy and explicit opt-in added.
+MIT License
+
+Copyright (c) 2026 dipa-studio
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--- /dev/null
++++ b/bsd/kern/yukino_amfi.c
+@@ -0,0 +1,306 @@
++/*
++ * Experimental iOS XML entitlement provider, adapted from ios-sweet.
++ * Native CodeDirectory and executable page verification remain active.
++ * Only the pinned 20H392 bootstrap executables/caches on the root filesystem
++ * are admitted. This local allowlist does not authenticate Apple signatures.
++ * Disabled unless yukino-ios-userland=1; no Image4/trust-cache provider.
++ */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <kern/debug.h>
++#include <kern/startup.h>
++#include <libkern/amfi/amfi.h>
++#include <mach/kern_return.h>
++#include <sys/codesign.h>
++#include <pexpert/pexpert.h>
++#include <sys/mount.h>
++#include <sys/proc.h>
++#include <sys/systm.h>
++#include <sys/ubc_internal.h>
++#include <sys/vnode.h>
++#include <security/mac_policy.h>
++
++static bool
++yukino_ios_enabled(void)
++{
++    int enabled = 0;
++    return PE_parse_boot_argn("yukino-ios-userland", &enabled, sizeof(enabled)) && enabled == 1;
++}
++
++/* iPhone10,3 iOS 16.7.16 / 20H392; ipsw/source.json pins the complete archive. */
++static const uint8_t yukino_ios_boot_hashes[][CS_CDHASH_LEN] = {
++    {0x02, 0xb2, 0xe2, 0xd2, 0xde, 0x66, 0x6e, 0x0e, 0x3c, 0xed, 0x92, 0x52, 0x53, 0xa9, 0xf3, 0x3b, 0x03, 0xcb, 0xe6, 0xd0},
++    {0x0a, 0x34, 0xda, 0xc2, 0xfc, 0xe3, 0x14, 0x12, 0x0d, 0x97, 0x4f, 0xeb, 0x2e, 0x4a, 0xc7, 0x62, 0x1e, 0x5e, 0x8c, 0x2e},
++    {0x13, 0x7f, 0x32, 0x34, 0x05, 0xf3, 0xfe, 0x15, 0x58, 0x08, 0x4d, 0x3a, 0x77, 0xe7, 0x66, 0x4a, 0x60, 0xbe, 0xb0, 0xf8},
++    {0x17, 0xa4, 0x2a, 0x06, 0x21, 0xe9, 0xea, 0x1c, 0x02, 0x0a, 0x88, 0xdc, 0xc1, 0xc5, 0xb1, 0x25, 0x35, 0xb1, 0x5c, 0x9a},
++    {0x25, 0xc8, 0xaf, 0xa5, 0xe4, 0xca, 0x91, 0x6a, 0x42, 0x02, 0xfe, 0xb5, 0x0d, 0xf4, 0xcb, 0xc9, 0xf8, 0x5d, 0xad, 0xf9},
++    {0x2c, 0x91, 0x1e, 0x4d, 0xcd, 0x7f, 0x63, 0x9b, 0x68, 0xba, 0x1e, 0x14, 0xc3, 0x47, 0x33, 0xed, 0x85, 0xe5, 0xc1, 0x33},
++    {0x2e, 0x6a, 0xf9, 0x9c, 0x2b, 0xbd, 0x90, 0x42, 0xf6, 0xb6, 0x58, 0xb5, 0x87, 0x39, 0xb6, 0x26, 0x5c, 0xb3, 0xc4, 0x6d},
++    {0x3a, 0x91, 0x0d, 0xca, 0x34, 0xf3, 0xa8, 0xbd, 0x4b, 0x2b, 0x20, 0x88, 0xe6, 0x09, 0x70, 0x84, 0x23, 0xe7, 0x79, 0x55},
++    {0x46, 0x2c, 0xd6, 0x18, 0xfb, 0x08, 0xf8, 0xc2, 0x6c, 0xcf, 0xa2, 0xec, 0x0e, 0x9b, 0x27, 0x62, 0xee, 0xf5, 0x98, 0x1a},
++    {0x46, 0x8b, 0x3b, 0x52, 0xf2, 0x90, 0x8f, 0xb6, 0x23, 0x1c, 0xe4, 0xc6, 0x95, 0x7c, 0xd1, 0x99, 0xf6, 0xf3, 0x5b, 0xa4},
++    {0x52, 0x4b, 0xe8, 0x90, 0x5e, 0x31, 0x43, 0x85, 0xf5, 0x52, 0x9a, 0x58, 0x8d, 0x91, 0x28, 0x7d, 0x6b, 0xd0, 0x79, 0x6a},
++    {0x5a, 0x36, 0x2e, 0xef, 0x20, 0xaf, 0xdb, 0x47, 0xe4, 0x04, 0x54, 0xad, 0xeb, 0x47, 0x3a, 0x74, 0xf9, 0x02, 0xb1, 0x5f},
++    {0x5e, 0x13, 0xd0, 0xbe, 0x77, 0xa9, 0xf4, 0x3b, 0xc7, 0x8a, 0xd5, 0xd3, 0x20, 0x10, 0x5a, 0x62, 0xa7, 0x68, 0xf0, 0x3a},
++    {0x60, 0xa1, 0x4f, 0xf5, 0x21, 0xed, 0x80, 0x61, 0x3a, 0x92, 0x3e, 0x60, 0x5c, 0xa2, 0xdf, 0x98, 0xe3, 0x1c, 0xbd, 0x25},
++    {0x62, 0x28, 0xf3, 0x5f, 0x0d, 0x62, 0x72, 0xa1, 0x0e, 0x99, 0xa6, 0xac, 0x65, 0x6f, 0x50, 0xd8, 0x3a, 0xbe, 0xa2, 0xaf},
++    {0x68, 0x4d, 0x84, 0x7c, 0x40, 0xe6, 0xe8, 0x73, 0xee, 0xae, 0xc6, 0x93, 0x01, 0x1d, 0x4d, 0x99, 0x7a, 0x86, 0x9d, 0x2a},
++    {0x72, 0x6f, 0x25, 0xbd, 0x5b, 0x71, 0xce, 0xa1, 0xf6, 0x78, 0xbc, 0xb5, 0x59, 0x39, 0x79, 0x8b, 0x15, 0x67, 0x60, 0x49},
++    {0x75, 0x96, 0x77, 0x20, 0x04, 0xee, 0x92, 0x99, 0x28, 0xba, 0x6e, 0xce, 0x28, 0xed, 0x2e, 0x64, 0x4a, 0xc4, 0x9c, 0xaf},
++    {0x7e, 0xcc, 0x56, 0x91, 0x4c, 0xfd, 0x1e, 0x10, 0xde, 0x09, 0x5f, 0xad, 0x74, 0xae, 0xd8, 0xa7, 0x60, 0x28, 0x2b, 0xc5},
++    {0x80, 0xf7, 0xbe, 0x76, 0xcf, 0x65, 0xfd, 0x65, 0x6d, 0xfd, 0x7e, 0xdb, 0xb8, 0x0c, 0x38, 0x4b, 0xb8, 0x96, 0x71, 0x65},
++    {0x84, 0x42, 0x6b, 0xe7, 0x63, 0xc8, 0x60, 0xf7, 0x4b, 0x9e, 0xb9, 0x77, 0x83, 0xc8, 0xb5, 0xb4, 0x2a, 0x22, 0x87, 0x04},
++    {0x85, 0x54, 0xe0, 0x5a, 0x62, 0xcb, 0x07, 0x8b, 0x8f, 0xa4, 0x5e, 0xb8, 0xc5, 0xeb, 0xd4, 0x78, 0x6b, 0x32, 0xcb, 0xe4},
++    {0x89, 0xa1, 0x1f, 0xfc, 0xa3, 0xda, 0x27, 0x5c, 0x06, 0x27, 0x99, 0x66, 0xea, 0x3b, 0xcd, 0x18, 0x45, 0x5f, 0x94, 0xc4},
++    {0x8f, 0x09, 0x66, 0x23, 0x2f, 0x11, 0xec, 0xb3, 0x1c, 0x99, 0x22, 0x87, 0x08, 0x79, 0x01, 0x4b, 0x34, 0xd6, 0x9f, 0x1d},
++    {0x97, 0x08, 0x0b, 0x5b, 0x97, 0xc0, 0xf8, 0x2d, 0x88, 0x74, 0x4a, 0x20, 0x97, 0x8f, 0x57, 0x41, 0x15, 0xa9, 0xe0, 0xf1},
++    {0xa1, 0xc6, 0xa3, 0x1a, 0x1f, 0x8c, 0x6d, 0xa2, 0xc0, 0xc7, 0xe0, 0x60, 0x27, 0xa0, 0xff, 0x1f, 0x6c, 0x35, 0xac, 0x8e},
++    {0xa2, 0x72, 0xa5, 0xed, 0xf5, 0x4f, 0x62, 0xb9, 0xdf, 0xd9, 0x47, 0xbb, 0xb9, 0xe9, 0x33, 0x9f, 0xe9, 0x78, 0xf1, 0x10},
++    {0xa3, 0xb1, 0xc2, 0x1a, 0x71, 0xbb, 0x33, 0x52, 0x75, 0x24, 0xe1, 0xc6, 0xb8, 0x67, 0xbf, 0xf0, 0x05, 0x80, 0x95, 0xad},
++    {0xa5, 0xea, 0x9e, 0xe8, 0x8c, 0x6c, 0x1c, 0x26, 0x05, 0x05, 0x92, 0x2a, 0x2f, 0xf2, 0x3f, 0xe3, 0x12, 0x92, 0xff, 0x4b},
++    {0xa8, 0x3a, 0xb0, 0x2e, 0x88, 0x31, 0xd4, 0x46, 0x55, 0x00, 0x8c, 0xeb, 0x42, 0x66, 0x1c, 0x4e, 0x5f, 0xc4, 0x8a, 0x1c},
++    {0xaa, 0xa3, 0x5f, 0x6e, 0x70, 0x38, 0x59, 0x93, 0x3a, 0xcf, 0x81, 0xaf, 0xe2, 0xb1, 0xa4, 0xd7, 0x81, 0xfb, 0xc0, 0x03},
++    {0xab, 0xbb, 0x60, 0xe1, 0x61, 0xec, 0x4d, 0xac, 0xa3, 0x5d, 0xfc, 0xc6, 0x6c, 0x98, 0x94, 0x6e, 0xdf, 0x86, 0x40, 0x8a},
++    {0xb2, 0x56, 0xbe, 0xad, 0xe2, 0x90, 0x0f, 0x4b, 0x74, 0x80, 0xd1, 0x7a, 0x5f, 0xba, 0x46, 0x98, 0xd3, 0x41, 0xa7, 0x76},
++    {0xb6, 0x5c, 0x36, 0xc9, 0xf5, 0xb2, 0x87, 0xa6, 0xa8, 0xf5, 0xca, 0x83, 0xd9, 0x42, 0x7f, 0xb5, 0x5e, 0xf0, 0x4f, 0x4e},
++    {0xc1, 0x21, 0xe2, 0x36, 0x34, 0x30, 0x6a, 0x9f, 0xca, 0xde, 0x58, 0xe0, 0x90, 0xec, 0x72, 0x0c, 0xa6, 0x95, 0xf7, 0xea},
++    {0xc3, 0x9d, 0x1e, 0xd6, 0x67, 0x36, 0x81, 0x68, 0x20, 0x45, 0x80, 0xdc, 0x25, 0x02, 0x58, 0x5e, 0x92, 0x27, 0x93, 0xc5},
++    {0xc5, 0xc1, 0x69, 0xd7, 0xa1, 0x20, 0x2a, 0x12, 0x83, 0xca, 0x3d, 0xb6, 0x1a, 0x21, 0x99, 0x89, 0xae, 0xa1, 0x4b, 0xe9},
++    {0xcf, 0xfd, 0x10, 0xc8, 0xbf, 0x66, 0x3d, 0x7e, 0x32, 0xae, 0x0c, 0xfe, 0x1e, 0xbc, 0x1a, 0x81, 0xda, 0xf6, 0x00, 0x38},
++    {0xd1, 0x69, 0x31, 0x62, 0xd5, 0x42, 0xd2, 0xd8, 0xf9, 0x66, 0x37, 0x25, 0x29, 0x79, 0xc6, 0x47, 0xc8, 0x46, 0x4e, 0xaa},
++    {0xd4, 0xad, 0xb9, 0x22, 0xf8, 0x80, 0x07, 0xf4, 0x44, 0x9d, 0xcc, 0x60, 0xc1, 0x07, 0xb5, 0x99, 0xdd, 0x7b, 0xc2, 0x1d},
++    {0xda, 0x28, 0xd2, 0x7d, 0x87, 0xea, 0xf3, 0xf9, 0x58, 0x75, 0xa3, 0x48, 0x0e, 0x50, 0xc5, 0xb0, 0x5b, 0x0d, 0x6a, 0xe6},
++    {0xdc, 0xc4, 0xa4, 0xfb, 0x78, 0x9e, 0x79, 0x83, 0x94, 0xd2, 0xea, 0x72, 0xe0, 0x37, 0x68, 0xe3, 0x84, 0x2e, 0xda, 0x86},
++    {0xee, 0x46, 0xb4, 0xab, 0xf9, 0x94, 0xd2, 0x44, 0xf8, 0xca, 0x4c, 0xcc, 0xaa, 0x11, 0x81, 0x60, 0xf2, 0x8e, 0xb9, 0xb2},
++    {0xf2, 0xe2, 0x12, 0xc7, 0xf2, 0x44, 0xa6, 0x6b, 0xe3, 0xfc, 0x58, 0xa2, 0x56, 0x21, 0xef, 0xb8, 0x70, 0x42, 0x13, 0xde},
++    {0xfd, 0xa3, 0x92, 0x78, 0x79, 0x1c, 0x70, 0xe3, 0xb1, 0x40, 0x86, 0xbe, 0xc5, 0x0d, 0x2c, 0x5c, 0x36, 0xaf, 0x18, 0x90},
++};
++
++/* iokit/Kernel/arm/YukinoEntitlements.cpp */
++void *yukino_entitlements_create(const CS_GenericBlob *blob, size_t blob_len);
++void *yukino_entitlements_copy_dict(const void *ent);
++bool yukino_entitlements_copy_xml(const void *ent, CS_GenericBlob **out);
++bool yukino_entitlements_bool(const void *ent, const char *name);
++bool yukino_entitlements_string(const void *ent, const char *name, const char *value);
++void *yukino_entitlements_copy_object(const void *ent, const char *name);
++unsigned int yukino_entitlements_count(const void *ent);
++extern void osobject_release(void *object);
++
++/* The entitlements object of a process's main binary, or NULL. */
++static void *
++yukino_proc_entitlements(proc_t proc)
++{
++	struct cs_blob *blob = csproc_get_blob(proc);
++	return blob != NULL ? csblob_os_entitlements_get(blob) : NULL;
++}
++
++static void
++yukino_amfi_entitlements_invalidate(__unused void *os_entitlements)
++{
++	/* Queries already require a valid signature (csblob_get_entitlements). */
++}
++
++static void *
++yukino_amfi_entitlements_as_dict(void *os_entitlements)
++{
++	return yukino_entitlements_copy_dict(os_entitlements);
++}
++
++static CEError_t
++yukino_amfi_entitlements_query(__unused void *os_entitlements,
++    __unused uint8_t cdhash[CS_CDHASH_LEN], __unused CEQuery_t query,
++    __unused size_t query_length)
++{
++	panic("YUKINO_EXPERIMENTAL_CLANG AMFI: CoreEntitlements queries are not implemented");
++}
++
++static bool
++yukino_amfi_entitlements_get_transmuted(__unused void *os_entitlements,
++    __unused const CS_GenericBlob **blob)
++{
++	return false;
++}
++
++static bool
++yukino_amfi_entitlements_get_xml(void *os_entitlements, CS_GenericBlob **blob)
++{
++	return yukino_entitlements_copy_xml(os_entitlements, blob);
++}
++
++static bool
++yukino_amfi_get_legacy_profile_exemptions(__unused const uint8_t **profile,
++    __unused size_t *profile_length)
++{
++	return false;
++}
++
++static bool
++yukino_amfi_get_udid(__unused const uint8_t **udid, __unused size_t *udid_length)
++{
++	return false;
++}
++
++static void *
++yukino_amfi_query_context_to_object(__unused CEQueryContext_t ctx)
++{
++	panic("YUKINO_EXPERIMENTAL_CLANG AMFI: CoreEntitlements query contexts are not implemented");
++}
++
++static kern_return_t
++yukino_amfi_adjust_with_monitor(__unused void *os_entitlements,
++    __unused const CEQueryContext_t ce_ctx, __unused const void *monitor_sig_obj,
++    __unused const char *identity, __unused const uint32_t code_signing_flags)
++{
++	/* YUKINO_EXPERIMENTAL_CLANG has no code signing monitor. */
++	return KERN_NOT_SUPPORTED;
++}
++
++static kern_return_t
++yukino_amfi_adjust_without_monitor(__unused void *os_entitlements,
++    __unused struct cs_blob *code_signing_blob)
++{
++	/* Entitlements were attached by the pinned signature policy. */
++	return KERN_SUCCESS;
++}
++
++static kern_return_t
++yukino_amfi_query_boolean(const void *os_entitlements, const char *entitlement_name)
++{
++	return yukino_entitlements_bool(os_entitlements, entitlement_name) ? KERN_SUCCESS : KERN_DENIED;
++}
++
++static kern_return_t
++yukino_amfi_query_boolean_with_proc(const proc_t proc, const char *entitlement_name)
++{
++	return yukino_amfi_query_boolean(yukino_proc_entitlements(proc), entitlement_name);
++}
++
++static kern_return_t
++yukino_amfi_query_string(const void *os_entitlements,
++    const char *entitlement_name, const char *entitlement_value)
++{
++	return yukino_entitlements_string(os_entitlements, entitlement_name, entitlement_value) ?
++	       KERN_SUCCESS : KERN_DENIED;
++}
++
++static kern_return_t
++yukino_amfi_query_string_with_proc(const proc_t proc,
++    const char *entitlement_name, const char *entitlement_value)
++{
++	return yukino_amfi_query_string(yukino_proc_entitlements(proc), entitlement_name,
++	           entitlement_value);
++}
++
++static kern_return_t
++yukino_amfi_copy_object(const void *os_entitlements,
++    const char *entitlement_name, void **entitlement_object)
++{
++	void *obj = yukino_entitlements_copy_object(os_entitlements, entitlement_name);
++	if (entitlement_object) {
++		*entitlement_object = obj;
++	} else if (obj) {
++		osobject_release(obj);
++	}
++	return obj ? KERN_SUCCESS : KERN_NOT_FOUND;
++}
++
++static kern_return_t
++yukino_amfi_copy_object_with_proc(const proc_t proc,
++    const char *entitlement_name, void **entitlement_object)
++{
++	return yukino_amfi_copy_object(yukino_proc_entitlements(proc), entitlement_name,
++	           entitlement_object);
++}
++
++static const amfi_t yukino_amfi = {
++	.OSEntitlements_invalidate = yukino_amfi_entitlements_invalidate,
++	.OSEntitlements_asdict = yukino_amfi_entitlements_as_dict,
++	.OSEntitlements_query = yukino_amfi_entitlements_query,
++	.OSEntitlements_get_transmuted = yukino_amfi_entitlements_get_transmuted,
++	.OSEntitlements_get_xml = yukino_amfi_entitlements_get_xml,
++	/* CoreEntitlements is only used by the PMAP_CS code signing monitor. */
++	.get_legacy_profile_exemptions = yukino_amfi_get_legacy_profile_exemptions,
++	.get_udid = yukino_amfi_get_udid,
++	.query_context_to_object = yukino_amfi_query_context_to_object,
++	/* .TrustCache stays version 0: trust caches are unavailable without Image4. */
++	.OSEntitlements = {
++		.version = OSENTITLEMENTS_INTERFACE_VERSION,
++		.adjustContextWithMonitor = yukino_amfi_adjust_with_monitor,
++		.adjustContextWithoutMonitor = yukino_amfi_adjust_without_monitor,
++		.queryEntitlementBoolean = yukino_amfi_query_boolean,
++		.queryEntitlementBooleanWithProc = yukino_amfi_query_boolean_with_proc,
++		.queryEntitlementString = yukino_amfi_query_string,
++		.queryEntitlementStringWithProc = yukino_amfi_query_string_with_proc,
++		.copyEntitlementAsOSObject = yukino_amfi_copy_object,
++		.copyEntitlementAsOSObjectWithProc = yukino_amfi_copy_object_with_proc,
++	},
++};
++
++__startup_func
++static void
++yukino_amfi_register(void)
++{
++	if (!yukino_ios_enabled()) return;
++	amfi_interface_register(&yukino_amfi);
++	printf("YukinoXNU iOS: built-in interface registered (XML entitlements)\n");
++}
++STARTUP(EARLY_BOOT, STARTUP_RANK_MIDDLE, yukino_amfi_register);
++
++/*
++ * The signature reached this hook validated, so mark it CS_SIGNED like AMFI
++ * does: exec copies the flag to the process, and csproc_get_blob() (csops
++ * status, cdhash, platform and entitlement queries by process) ignores
++ * processes without it. Every signed binary on the root filesystem is a
++ * platform binary. New signatures (ubc_cs_blob_add passes its writable copy;
++ * revalidation passes the read-only blob itself) get their entitlements here.
++ */
++static int
++yukino_amfi_vnode_check_signature(struct vnode *vp, __unused struct label *label,
++    __unused cpu_type_t cpu_type, struct cs_blob *cs_blob,
++    unsigned int *cs_flags, __unused unsigned int *signer_type,
++    __unused int flags, __unused unsigned int platform,
++    __unused char **fatal_failure_desc, __unused size_t *fatal_failure_desc_len)
++{
++	mount_t mp = vnode_mount(vp);
++	bool pinned = false;
++	for (unsigned i = 0; i < sizeof(yukino_ios_boot_hashes)/CS_CDHASH_LEN; ++i)
++		if (!memcmp(cs_blob->csb_cdhash, yukino_ios_boot_hashes[i], CS_CDHASH_LEN)) pinned = true;
++	if (mp == NULL || !(vfs_flags(mp) & MNT_ROOTFS) || !pinned) return EPERM;
++	*cs_flags |= CS_SIGNED | CS_PLATFORM_BINARY | CS_HARD | CS_KILL;
++	if (cs_blob != cs_blob->csb_ro_addr && cs_blob->csb_entitlements == NULL) {
++		void *xml = NULL;
++		size_t len = 0;
++		if (csblob_get_entitlements(cs_blob, &xml, &len) || len > 65536) return EPERM;
++		if (xml) {
++			void *ent = yukino_entitlements_create(xml, len);
++			if (!ent) return EPERM;
++			csblob_os_entitlements_set(cs_blob, ent);
++			osobject_release(ent);
++		}
++	}
++	return 0;
++}
++
++static const struct mac_policy_ops yukino_amfi_mac_ops = {
++	.mpo_vnode_check_signature = yukino_amfi_vnode_check_signature,
++};
++
++static struct mac_policy_conf yukino_amfi_mac_conf = {
++	.mpc_name = "YukinoXNU iOS",
++	.mpc_fullname = "YukinoXNU pinned iOS bootstrap policy",
++	.mpc_ops = &yukino_amfi_mac_ops,
++};
++
++static mac_policy_handle_t yukino_amfi_mac_handle;
++
++/* Called from bsd_init once MAC policies can register, before any exec. */
++void yukino_amfi_policy_register(void);
++
++void
++yukino_amfi_policy_register(void)
++{
++	if (!yukino_ios_enabled()) return;
++	int error = mac_policy_register(&yukino_amfi_mac_conf, &yukino_amfi_mac_handle, NULL);
++	printf("YukinoXNU iOS: platform binary policy %s (%d)\n",
++	    error ? "NOT registered" : "registered", error);
++}
++#endif /* YUKINO_EXPERIMENTAL_CLANG */
+--- /dev/null
++++ b/iokit/Kernel/arm/YukinoEntitlements.cpp
+@@ -0,0 +1,184 @@
++/*
++ * Entitlements for the YUKINO_EXPERIMENTAL_CLANG built-in AMFI interface (bsd/kern/yukino_amfi.c).
++ *
++ * Apple's AMFI keeps a CoreEntitlements context per code signature; that
++ * library is closed. Here each signature with an XML entitlements blob gets
++ * a YukinoEntitlements object: the blob parsed into an OSDictionary (the
++ * representation IOKit and the kernel KPIs hand out) plus the original XML,
++ * which csops(CS_OPS_ENTITLEMENTS_BLOB) returns. The blob was already
++ * checked against the code directory by csblob_get_entitlements().
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <IOKit/IOLib.h>
++#include <libkern/c++/OSArray.h>
++#include <libkern/c++/OSBoolean.h>
++#include <libkern/c++/OSDictionary.h>
++#include <libkern/c++/OSString.h>
++#include <libkern/c++/OSUnserialize.h>
++#include <kern/cs_blobs.h>
++
++class YukinoEntitlements : public OSObject {
++	OSDeclareDefaultStructors(YukinoEntitlements);
++
++public:
++	OSDictionary *dict;
++	CS_GenericBlob *xml;            /* the signature's blob, header included */
++	size_t xml_len;
++
++	bool init(void) APPLE_KEXT_OVERRIDE;
++	void free(void) APPLE_KEXT_OVERRIDE;
++};
++
++OSDefineMetaClassAndStructors(YukinoEntitlements, OSObject);
++
++bool
++YukinoEntitlements::init(void)
++{
++	return OSObject::init();
++}
++
++void
++YukinoEntitlements::free(void)
++{
++	OSSafeReleaseNULL(dict);
++	if (xml) {
++		kfree_data(xml, xml_len);
++		xml = NULL;
++	}
++	OSObject::free();
++}
++
++static YukinoEntitlements *
++yukino_ent(const void *obj)
++{
++	return OSDynamicCast(YukinoEntitlements, (OSObject *)(uintptr_t)obj);
++}
++
++extern "C" {
++/* Parsed entitlements for one XML blob (header included), or NULL. Retained. */
++void *
++yukino_entitlements_create(const CS_GenericBlob *blob, size_t blob_len)
++{
++	if (blob == NULL || blob_len <= sizeof(CS_GenericBlob) || blob_len > 65536 ||
++	    ntohl(blob->magic) != CSMAGIC_EMBEDDED_ENTITLEMENTS ||
++	    ntohl(blob->length) != blob_len) {
++		return NULL;
++	}
++
++	/* OSUnserializeXML needs a terminating NUL inside the buffer. */
++	size_t text_len = blob_len - sizeof(CS_GenericBlob);
++	char *text = (char *)kalloc_data(text_len + 1, Z_WAITOK);
++	if (text == NULL) {
++		return NULL;
++	}
++	memcpy(text, blob->data, text_len);
++	text[text_len] = '\0';
++	OSObject *parsed = OSUnserializeXML(text, text_len + 1);
++	kfree_data(text, text_len + 1);
++
++	OSDictionary *dict = OSDynamicCast(OSDictionary, parsed);
++	if (dict == NULL) {
++		OSSafeReleaseNULL(parsed);
++		return NULL;
++	}
++
++	YukinoEntitlements *ent = OSTypeAlloc(YukinoEntitlements);
++	CS_GenericBlob *xml = (CS_GenericBlob *)kalloc_data(blob_len, Z_WAITOK);
++	if (ent == NULL || !ent->init() || xml == NULL) {
++		OSSafeReleaseNULL(ent);
++		if (xml) {
++			kfree_data(xml, blob_len);
++		}
++		dict->release();
++		return NULL;
++	}
++	memcpy(xml, blob, blob_len);
++	ent->dict = dict;
++	ent->xml = xml;
++	ent->xml_len = blob_len;
++	return ent;
++}
++
++/* The entitlements as an OSDictionary. Retained. */
++void *
++yukino_entitlements_copy_dict(const void *obj)
++{
++	YukinoEntitlements *ent = yukino_ent(obj);
++	if (ent == NULL) {
++		return NULL;
++	}
++	ent->dict->retain();
++	return ent->dict;
++}
++
++/* A kalloc_data copy of the XML blob; the caller frees it (blob length). */
++bool
++yukino_entitlements_copy_xml(const void *obj, CS_GenericBlob **out)
++{
++	YukinoEntitlements *ent = yukino_ent(obj);
++	if (ent == NULL || out == NULL) {
++		return false;
++	}
++	CS_GenericBlob *copy = (CS_GenericBlob *)kalloc_data(ent->xml_len, Z_WAITOK);
++	if (copy == NULL) {
++		return false;
++	}
++	memcpy(copy, ent->xml, ent->xml_len);
++	*out = copy;
++	return true;
++}
++
++/* name is true (a boolean entitlement). */
++bool
++yukino_entitlements_bool(const void *obj, const char *name)
++{
++	YukinoEntitlements *ent = yukino_ent(obj);
++	return ent != NULL && name != NULL && ent->dict->getObject(name) == kOSBooleanTrue;
++}
++
++/* name is the string value, or an array containing it. */
++bool
++yukino_entitlements_string(const void *obj, const char *name, const char *value)
++{
++	YukinoEntitlements *ent = yukino_ent(obj);
++	if (ent == NULL || name == NULL || value == NULL) {
++		return false;
++	}
++	OSObject *v = ent->dict->getObject(name);
++	OSString *s = OSDynamicCast(OSString, v);
++	if (s != NULL) {
++		return s->isEqualTo(value);
++	}
++	OSArray *a = OSDynamicCast(OSArray, v);
++	for (unsigned int i = 0; a != NULL && i < a->getCount(); i++) {
++		s = OSDynamicCast(OSString, a->getObject(i));
++		if (s != NULL && s->isEqualTo(value)) {
++			return true;
++		}
++	}
++	return false;
++}
++
++/* Number of entitlements. */
++unsigned int
++yukino_entitlements_count(const void *obj)
++{
++	YukinoEntitlements *ent = yukino_ent(obj);
++	return ent != NULL ? ent->dict->getCount() : 0;
++}
++
++/* The value of name, or NULL. Retained. */
++void *
++yukino_entitlements_copy_object(const void *obj, const char *name)
++{
++	YukinoEntitlements *ent = yukino_ent(obj);
++	OSObject *v = ent != NULL && name != NULL ? ent->dict->getObject(name) : NULL;
++	if (v != NULL) {
++		v->retain();
++	}
++	return v;
++}
++}
++#endif /* YUKINO_EXPERIMENTAL_CLANG */
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -381,6 +381,7 @@
+ bsd/kern/kern_credential.c		standard
+ bsd/kern/kern_crossarch.c		standard
+ bsd/kern/kern_cs.c			standard
++bsd/kern/yukino_amfi.c			standard
+ bsd/yukino_hfs/core/BTree.c		optional yukino_hfs
+ bsd/yukino_hfs/core/BTreeAllocate.c		optional yukino_hfs
+ bsd/yukino_hfs/core/BTreeMiscOps.c		optional yukino_hfs
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -8,3 +8,5 @@
+ 
+ iokit/Kernel/arm/YukinoPlatformExpert.cpp optional iokitcpp
+ iokit/Kernel/arm/YukinoCPU.cpp optional iokitcpp
++
++iokit/Kernel/arm/YukinoEntitlements.cpp                         optional iokitcpp
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -690,6 +690,10 @@
+ 	/* Initialize the file systems. */
+ 	bsd_init_kprintf("calling vfsinit\n");
+ 	vfsinit();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_amfi_policy_register(void);
++	yukino_amfi_policy_register();
++#endif
+ #if YUKINO_HFS
+ 	extern void yukino_hfs_register(void);
+ 	yukino_hfs_register();
+--- a/bsd/kern/mach_loader.c
++++ b/bsd/kern/mach_loader.c
+@@ -146,7 +146,9 @@
+ {
+ 	int test_init = 0;
+ 	/* Require real native signature validation in the explicit test profile. */
+-	return (PE_parse_boot_argn("yukino-test-init", &test_init, sizeof(test_init)) && test_init) ||
++	int ios = 0;
++	return (PE_parse_boot_argn("yukino-ios-userland", &ios, sizeof(ios)) && ios == 1) ||
++	       (PE_parse_boot_argn("yukino-test-init", &test_init, sizeof(test_init)) && test_init) ||
+ 	       cs_process_global_enforcement();
+ }
+ #else
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7392,6 +7392,13 @@
+ 		struct _posix_spawnattr *psa = (struct _posix_spawnattr *) imgp->ip_px_sa;
+ 		if (psa == NULL || psa->psa_platform == 0) {
+ 			boolean_t no_sandbox_entitled = FALSE;
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++			/* Explicit native iOS bring-up, limited by the pinned MAC policy. */
++			int ios_bootstrap = 0;
++			if (PE_parse_boot_argn("yukino-ios-userland", &ios_bootstrap, sizeof(ios_bootstrap)) &&
++			    ios_bootstrap == 1 && csproc_get_platform_binary(p)) no_sandbox_entitled = TRUE;
++#endif
++
+ #if DEBUG || DEVELOPMENT
+ 			/*
+ 			 * Allow iOS binaries to spawn on internal systems
+@@ -7411,7 +7418,7 @@
+ 				error = EACCES;
+ 				goto done;
+ 			}
+-			printf("Allowing spawn of iOS binary %s since it has "
++			printf("Allowing native iOS binary %s via pinned bootstrap policy, or since it has "
+ 			    "com.apple.private.security.no-sandbox entitlement or unentitled_ios_sim_launch "
+ 			    "boot-arg set to true\n", p->p_name);
+ 		} else if (psa->psa_platform != PLATFORM_IOS) {

@@ -1,0 +1,13 @@
+--- a/osfmk/arm/cpuid.c	2026-11-27 02:13:44.954292350 +0800
++++ b/osfmk/arm/cpuid.c	2026-11-27 02:13:44.990529972 +0800
+@@ -411,6 +411,10 @@
+ 		lck_rw_unlock_exclusive(&cpuid_cache_info_lck_rw);
+ 	}
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x58); /* M54: cache parsing done, before final kprintf */
++#endif
+ 	kprintf("%s() - %u bytes %s cache (I:%u D:%u (%s)), %u-way assoc, %u bytes/line\n",
+ 	    __FUNCTION__,
+ 	    cpuid_cache_info_p->c_dsize + cpuid_cache_info_p->c_isize,

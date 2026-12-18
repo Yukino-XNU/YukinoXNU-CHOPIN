@@ -1,0 +1,73 @@
+diff --git a/application/include/lk/xnu.h b/application/include/lk/xnu.h
+index 4ec9084..2afa53c 100644
+--- a/application/include/lk/xnu.h
++++ b/application/include/lk/xnu.h
+@@ -78,6 +78,7 @@ int lk_xnu_load_with_tail(const void *source, lk_u64 source_size, struct lk_memo
+                            lk_u64 physical_base, lk_u64 tail_size, struct lk_xnu_boot *boot);
+ /* Called once before the menu. A loaded image alone is NOT a ready handoff:
+  * Apple ADT, boot_args and secondary-CPU ownership are mandatory too. */
++const struct lk_framebuffer *lk_xnu_menu_framebuffer(void);
+ void lk_xnu_prepare(struct lk_memory_map *map, struct lk_memory_range source,
+                           const struct lk_xnu_environment *environment, struct lk_xnu_boot *boot);
+ int lk_xnu_arch_check(void);
+diff --git a/application/main.c b/application/main.c
+index c607702..79755f7 100644
+--- a/application/main.c
++++ b/application/main.c
+@@ -60,6 +60,13 @@ static struct lk_memory_map memory_map;
+ static struct lk_fdt boot_tree;
+ static struct lk_fb_console framebuffer_console;
+ static struct lk_framebuffer handoff_framebuffer;
++const struct lk_framebuffer *lk_xnu_menu_framebuffer(void)
++{
++    if (handoff_framebuffer.base) return &handoff_framebuffer;
++    if (lk_boot_status.framebuffer_status == 1) return &framebuffer_console.framebuffer;
++    return 0;
++}
++
+ static struct lk_fb_glyph_cache glyph_cache __attribute__((section(".scratch"), aligned(8)));
+ static lk_u32 counter_frequency;
+ static lk_u64 boot_ticks, first_frame_us;
+diff --git a/application/xnu/enter.c b/application/xnu/enter.c
+index 3e6a671..7916320 100644
+--- a/application/xnu/enter.c
++++ b/application/xnu/enter.c
+@@ -4,6 +4,9 @@
+ #include <lk/log.h>
+ #include <lk/xnu_trace.h>
+ #include <lk/endian.h>
++#include <lk/cpu.h>
++#include <lk/xnu_abi.h>
++#include <lk/pmsg_diag.h>
+ 
+ _Noreturn void lk_xnu_enter(void *context)
+ {
+@@ -21,6 +24,28 @@ _Noreturn void lk_xnu_enter(void *context)
+         lk_puts(" RAM_window_MiB="); lk_putdec(boot->memory_size >> 20); lk_puts("\n");
+         (void)lk_log_persist_attach(0, 0);
+     }
++
++    /* One-shot handoff observation: menu descriptor + final Boot_Video. */
++    if (lk_pmsg_diag_ready()) {
++        const struct lk_framebuffer *mfb = lk_xnu_menu_framebuffer();
++        if (!mfb) goto handoff_log_done;
++        const volatile struct lk_xnu_boot_args *a =
++            (const volatile struct lk_xnu_boot_args *)(lk_uptr)boot->args;
++        lk_u32 p1[8];
++        p1[0] = (lk_u32)mfb->base; p1[1] = (lk_u32)(mfb->base >> 32);
++        p1[2] = (lk_u32)mfb->size; p1[3] = (lk_u32)(mfb->size >> 32);
++        p1[4] = mfb->width; p1[5] = mfb->height;
++        p1[6] = mfb->stride; p1[7] = mfb->format;
++        (void)lk_pmsg_diag_emit(0xD0, lk_cpu_ticks(), p1, sizeof(p1));
++        lk_u32 p2[8];
++        p2[0] = (lk_u32)a->video.base; p2[1] = (lk_u32)(a->video.base >> 32);
++        p2[2] = (lk_u32)a->video.row_bytes; p2[3] = (lk_u32)(a->video.row_bytes >> 32);
++        p2[4] = (lk_u32)a->video.width; p2[5] = (lk_u32)a->video.height;
++        p2[6] = (lk_u32)a->video.depth; p2[7] = (lk_u32)a->video.display;
++        (void)lk_pmsg_diag_emit(0xD1, lk_cpu_ticks(), p2, sizeof(p2));
++    }
++
++handoff_log_done:
+     lk_puts("YukinoXNU: entering XNU\n");
+     lk_xnu_jump(boot->entry, boot->args, boot->stack_top);
+ }

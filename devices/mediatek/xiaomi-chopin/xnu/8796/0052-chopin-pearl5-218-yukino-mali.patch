@@ -1,0 +1,11 @@
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -56,6 +56,8 @@
+     "     'IOMatchCategory' = AppleSmartBattery; },"
+     "   { 'IOClass' = YukinoWiFiHardware; 'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = YukinoWiFiHardware; },"
++    "   { 'IOClass' = YukinoMali; 'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = YukinoMali; },"
+ #endif
+     "   {"
+     "     'IOClass'         = IOPanicPlatform;"

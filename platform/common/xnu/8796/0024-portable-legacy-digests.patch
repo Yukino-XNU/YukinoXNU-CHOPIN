@@ -1,0 +1,356 @@
+Adapted from ios-sweet BearSSL legacy digest integration.
+MIT License
+
+Copyright (c) 2026 dipa-studio
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--- /dev/null
++++ b/libkern/crypto/yukino_enc32le.c
+@@ -0,0 +1,4 @@
++/* BearSSL sources are fetched at an immutable commit by the pinned Linux build recipe. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_bearssl/src/codec/enc32le.c"
++#endif
+--- /dev/null
++++ b/libkern/crypto/yukino_sha1.c
+@@ -0,0 +1,4 @@
++/* BearSSL sources are fetched at an immutable commit by the pinned Linux build recipe. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_bearssl/src/hash/sha1.c"
++#endif
+--- a/libkern/crypto/corecrypto_sha2.c
++++ b/libkern/crypto/corecrypto_sha2.c
+@@ -38,7 +38,9 @@
+ /*
+  * YukinoXNU has no corecrypto kext, so g_crypto_funcs stays NULL. SHA-256 uses
+  * XNU's built-in implementation directly, as the YukinoXNU PRNG does; this also
+- * serves code-signing page hashes. SHA-384/512 have no built-in provider.
++ * serves code-signing page hashes. SHA-384/512 use BearSSL's portable
++ * implementation (libkern/crypto/yukino_sha2big.c), its context stored in
++ * the caller's SHA384_CTX/SHA512_CTX.
+  */
+ #include <corecrypto/ccsha2.h>
+ #define SHA256_DI()                     (&ccsha256_ltc_di)
+@@ -82,6 +84,51 @@
+ 	ccdigest_final(di, ctx->ctx, digest);
+ }
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_bearssl/inc/bearssl_hash.h"
++
++_Static_assert(sizeof(br_sha384_context) <= sizeof(SHA512_CTX),
++    "BearSSL SHA-384/512 context must fit in SHA512_CTX");
++#define BR_CTX(ctx) ((br_sha384_context *)(void *)(ctx))
++
++void
++SHA384_Init(SHA384_CTX *ctx)
++{
++	br_sha384_init(BR_CTX(ctx));
++}
++
++void
++SHA384_Update(SHA384_CTX *ctx, const void *data, size_t len)
++{
++	br_sha384_update(BR_CTX(ctx), data, len);
++}
++
++void
++SHA384_Final(void *digest, SHA384_CTX *ctx)
++{
++	br_sha384_out(BR_CTX(ctx), digest);
++}
++
++void
++SHA512_Init(SHA512_CTX *ctx)
++{
++	br_sha512_init(BR_CTX(ctx));
++}
++
++void
++SHA512_Update(SHA512_CTX *ctx, const void *data, size_t len)
++{
++	br_sha512_update(BR_CTX(ctx), data, len);
++}
++
++void
++SHA512_Final(void *digest, SHA512_CTX *ctx)
++{
++	br_sha512_out(BR_CTX(ctx), digest);
++}
++
++#else /* !YUKINO_EXPERIMENTAL_CLANG */
++
+ void
+ SHA384_Init(SHA384_CTX *ctx)
+ {
+@@ -146,6 +193,8 @@
+ 
+ 	ccdigest_final(di, ctx->ctx, digest);
+ }
++
++#endif /* !YUKINO_EXPERIMENTAL_CLANG */
+ 
+ #else
+ 
+--- a/libkern/crypto/corecrypto_md5.c
++++ b/libkern/crypto/corecrypto_md5.c
+@@ -17,6 +17,62 @@
+ }
+ 
+ /* Copy a ccdigest ctx into a legacy MD5 context */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++/*
++ * YukinoXNU has no corecrypto kext (g_crypto_funcs stays NULL). MD5 uses
++ * BearSSL's portable implementation (libkern/crypto/yukino_md5.c), with
++ * MD5_CTX carrying exactly its state: chaining value, byte count and the
++ * partial block, converted around each call like the corecrypto path does.
++ */
++#include "yukino_bearssl/inc/bearssl_hash.h"
++
++static void
++MD5ToBr(MD5_CTX *md5_ctx, br_md5_context *br_ctx)
++{
++	br_md5_init(br_ctx);
++	memcpy(br_ctx->val, md5_ctx->state, sizeof(br_ctx->val));
++	br_ctx->count = getCount(md5_ctx);
++	memcpy(br_ctx->buf, md5_ctx->buffer, sizeof(br_ctx->buf));
++}
++
++static void
++BrToMD5(const br_md5_context *br_ctx, MD5_CTX *md5_ctx)
++{
++	memcpy(md5_ctx->state, br_ctx->val, sizeof(md5_ctx->state));
++	setCount(md5_ctx, br_ctx->count);
++	memcpy(md5_ctx->buffer, br_ctx->buf, sizeof(md5_ctx->buffer));
++}
++
++void
++MD5Init(MD5_CTX *ctx)
++{
++	br_md5_context br_ctx;
++
++	br_md5_init(&br_ctx);
++	BrToMD5(&br_ctx, ctx);
++}
++
++void
++MD5Update(MD5_CTX *ctx, const void *data, unsigned int len)
++{
++	br_md5_context br_ctx;
++
++	MD5ToBr(ctx, &br_ctx);
++	br_md5_update(&br_ctx, data, len);
++	BrToMD5(&br_ctx, ctx);
++}
++
++void
++MD5Final(unsigned char digest[MD5_DIGEST_LENGTH], MD5_CTX *ctx)
++{
++	br_md5_context br_ctx;
++
++	MD5ToBr(ctx, &br_ctx);
++	br_md5_out(&br_ctx, digest);
++}
++
++#else /* !YUKINO_EXPERIMENTAL_CLANG */
++
+ static void
+ DiToMD5(const struct ccdigest_info *di, struct ccdigest_ctx *di_ctx, MD5_CTX *md5_ctx)
+ {
+@@ -68,3 +124,5 @@
+ 	MD5ToDi(di, ctx, di_ctx);
+ 	ccdigest_final(di, di_ctx, digest);
+ }
++
++#endif /* !YUKINO_EXPERIMENTAL_CLANG */
+--- /dev/null
++++ b/libkern/crypto/yukino_enc64be.c
+@@ -0,0 +1,4 @@
++/* BearSSL sources are fetched at an immutable commit by the pinned Linux build recipe. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_bearssl/src/codec/enc64be.c"
++#endif
+--- /dev/null
++++ b/libkern/crypto/yukino_dec64be.c
+@@ -0,0 +1,4 @@
++/* BearSSL sources are fetched at an immutable commit by the pinned Linux build recipe. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_bearssl/src/codec/dec64be.c"
++#endif
+--- /dev/null
++++ b/libkern/crypto/yukino_enc32be.c
+@@ -0,0 +1,4 @@
++/* BearSSL sources are fetched at an immutable commit by the pinned Linux build recipe. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_bearssl/src/codec/enc32be.c"
++#endif
+--- /dev/null
++++ b/libkern/crypto/yukino_dec32le.c
+@@ -0,0 +1,4 @@
++/* BearSSL sources are fetched at an immutable commit by the pinned Linux build recipe. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_bearssl/src/codec/dec32le.c"
++#endif
+--- /dev/null
++++ b/libkern/crypto/yukino_dec32be.c
+@@ -0,0 +1,4 @@
++/* BearSSL sources are fetched at an immutable commit by the pinned Linux build recipe. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_bearssl/src/codec/dec32be.c"
++#endif
+--- a/libkern/crypto/corecrypto_sha1.c
++++ b/libkern/crypto/corecrypto_sha1.c
+@@ -15,6 +15,62 @@
+ {
+ 	ctx->c.b64[0] = count;
+ }
++
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++/*
++ * YukinoXNU has no corecrypto kext (g_crypto_funcs stays NULL). SHA-1 uses
++ * BearSSL's portable implementation (libkern/crypto/yukino_sha1.c), with
++ * SHA1_CTX carrying exactly its state: chaining value, byte count and the
++ * partial block, converted around each call like the corecrypto path does.
++ */
++#include "yukino_bearssl/inc/bearssl_hash.h"
++
++static void
++SHA1ToBr(SHA1_CTX *sha1_ctx, br_sha1_context *br_ctx)
++{
++	br_sha1_init(br_ctx);
++	memcpy(br_ctx->val, sha1_ctx->h.b32, sizeof(br_ctx->val));
++	br_ctx->count = getCount(sha1_ctx);
++	memcpy(br_ctx->buf, sha1_ctx->m.b8, sizeof(br_ctx->buf));
++}
++
++static void
++BrToSHA1(const br_sha1_context *br_ctx, SHA1_CTX *sha1_ctx)
++{
++	memcpy(sha1_ctx->h.b32, br_ctx->val, sizeof(sha1_ctx->h.b32));
++	setCount(sha1_ctx, br_ctx->count);
++	memcpy(sha1_ctx->m.b8, br_ctx->buf, sizeof(sha1_ctx->m.b8));
++}
++
++void
++SHA1Init(SHA1_CTX *ctx)
++{
++	br_sha1_context br_ctx;
++
++	br_sha1_init(&br_ctx);
++	BrToSHA1(&br_ctx, ctx);
++}
++
++void
++SHA1Update(SHA1_CTX *ctx, const void *data, size_t len)
++{
++	br_sha1_context br_ctx;
++
++	SHA1ToBr(ctx, &br_ctx);
++	br_sha1_update(&br_ctx, data, len);
++	BrToSHA1(&br_ctx, ctx);
++}
++
++void
++SHA1Final(void *digest, SHA1_CTX *ctx)
++{
++	br_sha1_context br_ctx;
++
++	SHA1ToBr(ctx, &br_ctx);
++	br_sha1_out(&br_ctx, digest);
++}
++
++#else /* !YUKINO_EXPERIMENTAL_CLANG */
+ 
+ /* Copy a ccdigest ctx into a legacy SHA1 context */
+ static void
+@@ -69,6 +125,8 @@
+ 	ccdigest_final(di, di_ctx, digest);
+ }
+ 
++#endif /* !YUKINO_EXPERIMENTAL_CLANG */
++
+ /* This is not publicised in header, but exported in libkern.exports */
+ void SHA1Final_r(SHA1_CTX *context, void *digest);
+ void
+--- /dev/null
++++ b/libkern/crypto/yukino_md5.c
+@@ -0,0 +1,4 @@
++/* BearSSL sources are fetched at an immutable commit by the pinned Linux build recipe. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_bearssl/src/hash/md5.c"
++#endif
+--- /dev/null
++++ b/libkern/crypto/yukino_sha2big.c
+@@ -0,0 +1,4 @@
++/* BearSSL sources are fetched at an immutable commit by the pinned Linux build recipe. */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include "yukino_bearssl/src/hash/sha2big.c"
++#endif
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -103,6 +103,15 @@
+ libkern/crypto/yukino_aes_ct_dec.c optional crypto
+ libkern/crypto/yukino_aes_ct_cbcenc.c optional crypto
+ libkern/crypto/yukino_aes_ct_cbcdec.c optional crypto
++libkern/crypto/yukino_enc32le.c optional crypto
++libkern/crypto/yukino_sha1.c optional crypto
++libkern/crypto/yukino_enc64be.c optional crypto
++libkern/crypto/yukino_dec64be.c optional crypto
++libkern/crypto/yukino_enc32be.c optional crypto
++libkern/crypto/yukino_dec32le.c optional crypto
++libkern/crypto/yukino_dec32be.c optional crypto
++libkern/crypto/yukino_md5.c optional crypto
++libkern/crypto/yukino_sha2big.c optional crypto
+ libkern/crypto/corecrypto_aesxts.c		optional crypto
+ libkern/crypto/corecrypto_rand.c		optional crypto
+ libkern/yukino/kernel_random.c		optional crypto
+--- a/libkern/conf/Makefile.template
++++ b/libkern/conf/Makefile.template
+@@ -35,6 +35,30 @@
+ yukino_aes_ct_cbcenc.o_CFLAGS_ADD += -mgeneral-regs-only
+ yukino_aes_ct_cbcdec.o_CFLAGS_ADD += -mgeneral-regs-only
+ corecrypto_aes.o_CFLAGS_ADD += -mgeneral-regs-only
++yukino_enc32le.o_INCFLAGS = $(YUKINO_AES_INC)
++yukino_enc32le.o_CFLAGS_ADD += -mgeneral-regs-only
++yukino_sha1.o_INCFLAGS = $(YUKINO_AES_INC)
++yukino_sha1.o_CFLAGS_ADD += -mgeneral-regs-only
++yukino_enc64be.o_INCFLAGS = $(YUKINO_AES_INC)
++yukino_enc64be.o_CFLAGS_ADD += -mgeneral-regs-only
++yukino_dec64be.o_INCFLAGS = $(YUKINO_AES_INC)
++yukino_dec64be.o_CFLAGS_ADD += -mgeneral-regs-only
++yukino_enc32be.o_INCFLAGS = $(YUKINO_AES_INC)
++yukino_enc32be.o_CFLAGS_ADD += -mgeneral-regs-only
++yukino_dec32le.o_INCFLAGS = $(YUKINO_AES_INC)
++yukino_dec32le.o_CFLAGS_ADD += -mgeneral-regs-only
++yukino_dec32be.o_INCFLAGS = $(YUKINO_AES_INC)
++yukino_dec32be.o_CFLAGS_ADD += -mgeneral-regs-only
++yukino_md5.o_INCFLAGS = $(YUKINO_AES_INC)
++yukino_md5.o_CFLAGS_ADD += -mgeneral-regs-only
++yukino_sha2big.o_INCFLAGS = $(YUKINO_AES_INC)
++yukino_sha2big.o_CFLAGS_ADD += -mgeneral-regs-only
++corecrypto_md5.o_INCFLAGS = $(YUKINO_AES_INC)
++corecrypto_md5.o_CFLAGS_ADD += -mgeneral-regs-only
++corecrypto_sha1.o_INCFLAGS = $(YUKINO_AES_INC)
++corecrypto_sha1.o_CFLAGS_ADD += -mgeneral-regs-only
++corecrypto_sha2.o_INCFLAGS = $(YUKINO_AES_INC)
++corecrypto_sha2.o_CFLAGS_ADD += -mgeneral-regs-only
+ endif
+ 
+ # Runtime support functions don't interact well with LTO (9294679)

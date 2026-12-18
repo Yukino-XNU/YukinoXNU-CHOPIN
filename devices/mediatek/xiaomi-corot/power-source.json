@@ -1,0 +1,22 @@
+{
+  "repository": "https://github.com/MiCode/Xiaomi_Kernel_OpenSource",
+  "branch": "corot-t-oss",
+  "commit": "cb2ab59a621b17aafa4a3f349c84d9f18adf7aaf",
+  "files": {
+    "drivers/power/supply/bq28z610.c": "553cb0490692e75289331c08c6a5d721c97a3810a43279d3fd870dc0052dd378",
+    "drivers/power/supply/bq28z610.h": "ef5c53142294c92ea0e4bc92fd435562894ba8284265af69a3e1c4dbb245c976",
+    "drivers/power/supply/mt6375-charger.c": "3b758e8be4dccb54f9766f8da1b47aa84b19673d1503a0cd73bd72fea00461e5",
+    "drivers/power/supply/sc8561.c": "07bc93273b193f218970e4487f1f848918203678882c536a1c8ac93d23166d39",
+    "drivers/power/supply/sc8561_reg.h": "6486a03a4601c1e022f1b4211d4ccef3b81ee614e9491b70e66aab9f6ce71e77",
+    "drivers/mfd/mt6375.c": "60dd011634a6e711dc33ab6571ba5ecca51f5480fb3d172abf4659865d15e48f",
+    "drivers/i2c/busses/i2c-mt65xx.c": "b58b0c5b2973e20575e4b4889f1f4ea926aaa7192dd31e5b2b6bda4ba402d0d2",
+    "drivers/clk/mediatek/clk-mt6985-peri.c": "4135f0878f065544d826553abef0497f93add09410a84cef26c51e305bd96386",
+    "drivers/pinctrl/mediatek/pinctrl-mtk-mt6985.h": "f07a585f6799b3492d1f805f3ffb942935f87c670a89d7cb972718a70cdde4f8",
+    "drivers/misc/mediatek/typec/tcpc/tcpc_mt6375.c": "6c044249e38f91dba788dc110dfee8add9e4009e88ea56cbf1a86622ead5bf67",
+    "drivers/misc/mediatek/typec/tcpc/inc/std_tcpci_v10.h": "45c7e3d4db856d0595a868fd71d0989a5a8c35aec764ba7572bebeccdf47851d",
+    "drivers/phy/mediatek/phy-mtk-xsphy.c": "9540510ae56d262adc0b06d29f5abdfe6161b1d303dcb884fd22160a8baf9af7",
+    "drivers/power/supply/mtk_basic_charger.c": "fe225b6c185699c0011fa8d7ea77b4b154c9973800c94bbfa8ce23bbabc38121"
+  },
+  "hardware_tested": false,
+  "path": "ordinary buck charging, BC1.2 detection and read-only Type-C Rp; no PD/PPS/120W negotiation"
+}

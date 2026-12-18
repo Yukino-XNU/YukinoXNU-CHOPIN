@@ -1,0 +1,85 @@
+--- a/bsd/kern/kern_trustcache.c
++++ b/bsd/kern/kern_trustcache.c
+@@ -248,6 +248,19 @@
+ 	allow_legacy_caches = true;
+ #endif
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	/* A standalone core kernel may have neither provider. Keep the service
++	 * explicitly unavailable instead of exposing uninitialized callbacks.
++	 * No trust-cache load or query can succeed in this state. */
++	if (img4if == NULL || amfi == NULL) {
++		trust_cache_rt = NULL;
++		trust_cache_mut_rt = NULL;
++		printf("YukinoXNU: trust-cache service unavailable: Image4=%s AMFI=%s\n",
++		    img4if ? "present" : "missing", amfi ? "present" : "missing");
++		return;
++	}
++#endif
++
+ 	/* Image4 interface needs to be available */
+ 	if (img4if == NULL) {
+ 		panic("image4 interface not available");
+@@ -478,6 +491,10 @@
+ 		return KERN_INVALID_ARGUMENT;
+ 	}
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG) && !PMAP_CS_PPL_MONITOR
++	if (trust_cache_rt == NULL) return KERN_NOT_FOUND;
++#endif
++
+ #if   PMAP_CS_PPL_MONITOR
+ 	ret = ppl_check_trust_cache_runtime_for_uuid(check_uuid);
+ #else
+@@ -561,6 +578,15 @@
+ 			panic("overflow on the ext manifest: %p | %lu", img4_aux_manifest, img4_aux_manifest_len);
+ 		}
+ 	}
++
++#if defined(YUKINO_EXPERIMENTAL_CLANG) && !PMAP_CS_PPL_MONITOR
++	if (trust_cache_rt == NULL) {
++		if (type == kTCTypeStatic || type == kTCTypeEngineering ||
++		    type == kTCTypeLegacy || type >= kTCTypeTotal)
++			return KERN_INVALID_ARGUMENT;
++		return KERN_NOT_SUPPORTED;
++	}
++#endif
+ 
+ 	/*
+ 	 * If we don't have an external manifest provided, we expect the img4_object to have
+@@ -668,6 +694,10 @@
+ 		panic("overflow on the module: %p | %lu", module_data, module_size);
+ 	}
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG) && !PMAP_CS_PPL_MONITOR
++	if (trust_cache_rt == NULL) return KERN_NOT_SUPPORTED;
++#endif
++
+ #if   PMAP_CS_PPL_MONITOR
+ 	ret = ppl_load_legacy_trust_cache(module_data, module_size);
+ #else
+@@ -695,6 +725,13 @@
+ 		printf("unable to query trust caches: no cdhash provided\n");
+ 		return KERN_INVALID_ARGUMENT;
+ 	}
++
++#if defined(YUKINO_EXPERIMENTAL_CLANG) && !PMAP_CS_PPL_MONITOR
++	if (trust_cache_rt == NULL) {
++		if (query_type >= kTCQueryTypeTotal) return KERN_INVALID_ARGUMENT;
++		return KERN_NOT_FOUND;
++	}
++#endif
+ 
+ #if   PMAP_CS_PPL_MONITOR
+ 	ret = ppl_query_trust_cache(query_type, cdhash, query_token);
+@@ -904,6 +941,10 @@
+ 	*capabilities0_ret = kTCCapabilityNone;
+ 	*capabilities1_ret = kTCCapabilityNone;
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG) && !PMAP_CS_PPL_MONITOR
++	if (trust_cache_rt == NULL) return KERN_NOT_SUPPORTED;
++#endif
++
+ 	/* Ensure static trust caches have been initialized */
+ 	if (trust_cache_static_init == false) {
+ 		panic("attempted to query static trust cache capabilities without init");

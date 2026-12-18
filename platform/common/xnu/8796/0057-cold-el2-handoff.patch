@@ -1,0 +1,35 @@
+Use the same cold EL2 register setup for the boot CPU and PSCI secondaries.
+
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -363,6 +363,7 @@
+  * Firmware may return at EL1 or EL2; check before accessing EL1 state.
+  * The EL2 path assumes no resident hypervisor and CNTVOFF_EL2=0 on boot.
+  */
++#include <lk/arm64_el2.h>
+ 	.align 2
+ 	.globl EXT(yukino_secondary_entry)
+ LEXT(yukino_secondary_entry)
+@@ -375,20 +376,8 @@
+ 	adrp	x1, EXT(LowExceptionVectorBase)@page
+ 	add		x1, x1, EXT(LowExceptionVectorBase)@pageoff
+ 	msr		VBAR_EL2, x1
+-	/* No stage 2, AArch64 EL1, no EL2 interrupt or FP/debug traps. */
+-	mov		x1, #(1 << 31)
+-	msr		HCR_EL2, x1
+-	msr		VTTBR_EL2, xzr
+-	msr		CPTR_EL2, xzr
+-	msr		MDCR_EL2, xzr
+-	mov		x1, #3
+-	msr		CNTHCTL_EL2, x1
+-	msr		CNTVOFF_EL2, xzr
+-	/* Permit ICC_SRE_EL1 and GIC CPU interface system-register access. */
+-	mrs		x1, ICC_SRE_EL2
+-	orr		x1, x1, #1
+-	orr		x1, x1, #8
+-	msr		ICC_SRE_EL2, x1
++	/* Shared with the boot CPU: timer/GIC traps and real PE identity. */
++	lk_el2_prepare x1, x2
+ 	/* Known Armv8 SCTLR RES1 bits, M/C/I off, little endian. */
+ 	MOV64	x1, 0x30d00800
+ 	msr		SCTLR_EL1, x1

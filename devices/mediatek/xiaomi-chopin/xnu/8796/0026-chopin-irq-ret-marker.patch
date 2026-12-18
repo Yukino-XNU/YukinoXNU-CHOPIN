@@ -1,0 +1,82 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -336,7 +336,7 @@
+  */
+ 
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+-static void
++void
+ yukino_vc_line(const char *s)
+ {
+ 	while (*s) vcputc(*s++);
+@@ -632,13 +632,13 @@
+ 	}
+ 	PE_create_console();
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+-	yukino_vc_line("XNU: native video console ready\n");
++	yukino_vc_line("XNU: native video console ready\r\n");
+ #endif
+ 
+ 	/* setup console output */
+ 	PE_init_printf(FALSE);
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+-	yukino_vc_line("XNU: PE_init_printf done\n");
++	yukino_vc_line("XNU: PE_init_printf done\r\n");
+ #endif
+ 
+ #if __arm64__
+@@ -649,12 +649,12 @@
+ 
+ 	cpu_machine_idle_init(TRUE);
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+-	yukino_vc_line("XNU: cpu_machine_idle_init done\n");
++	yukino_vc_line("XNU: cpu_machine_idle_init done\r\n");
+ #endif
+ 
+ 	PE_init_platform(TRUE, &BootCpuData);
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+-	yukino_vc_line("XNU: PE_init_platform done\n");
++	yukino_vc_line("XNU: PE_init_platform done\r\n");
+ #endif
+ 
+ #if __arm64__
+@@ -665,7 +665,7 @@
+ 
+ 	ml_map_cpu_pio();
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+-	yukino_vc_line("XNU: ml_map_cpu_pio done\n");
++	yukino_vc_line("XNU: ml_map_cpu_pio done\r\n");
+ #endif
+ 
+ #if APPLE_ARM64_ARCH_FAMILY
+@@ -676,7 +676,7 @@
+ 
+ 	cpu_timebase_init(TRUE);
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+-	yukino_vc_line("XNU: cpu_timebase_init done\n");
++	yukino_vc_line("XNU: cpu_timebase_init done\r\n");
+ #endif
+ 
+ #if KPERF
+@@ -686,7 +686,7 @@
+ 
+ 	PE_init_cpu();
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+-	yukino_vc_line("XNU: PE_init_cpu done\n");
++	yukino_vc_line("XNU: PE_init_cpu done\r\n");
+ #endif
+ 	fiq_context_init(TRUE);
+ 
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -428,7 +428,9 @@
+ 		SecureDTInit(PE_state.deviceTreeHead, PE_state.deviceTreeSize);
+ 		pe_identify_machine(boot_args_ptr);
+ 	} else {
+-		pe_arm_init_interrupts(args);
++		extern void yukino_vc_line(const char *);
++		uint32_t irq_status = pe_arm_init_interrupts(args);
++		yukino_vc_line(irq_status ? "XNU: IRQ RET 1\r\n" : "XNU: IRQ RET 0\r\n");
+ 		pe_arm_init_debug(args);
+ 	}
+ 

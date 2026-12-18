@@ -1,0 +1,21 @@
+--- a/iokit/Kernel/IOStartIOKit.cpp
++++ b/iokit/Kernel/IOStartIOKit.cpp
+@@ -79,6 +79,18 @@
+ 
+ // RTC is not present on this target
+ #ifndef BCM2837
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	int no_rtc = 0;
++	PE_parse_boot_argn("yukino-no-rtc", &no_rtc, sizeof(no_rtc));
++	if (no_rtc) {
++		/* Preserve real platform/resource synchronization without waiting for
++		 * an RTC driver that this bring-up profile does not supply. */
++		IOService *platform = IOService::waitForService(
++		    IOService::serviceMatching("IOPlatformExpert"), &t);
++		if (!platform) panic("YukinoXNU: platform startup timed out");
++		printf("YukinoXNU: RTC unavailable; calendar starts at epoch\n");
++	} else
++#endif
+ 	IOService::waitForService(
+ 		IOService::resourceMatching("IORTC"), &t );
+ #endif

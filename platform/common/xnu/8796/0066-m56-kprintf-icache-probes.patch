@@ -1,0 +1,29 @@
+--- a/osfmk/arm/cpuid.c	2026-11-27 08:12:58.394163042 +0800
++++ b/osfmk/arm/cpuid.c	2026-11-27 08:12:58.474266899 +0800
+@@ -389,7 +389,15 @@
+ 		 * cache geometries (3MB)?
+ 		 */
+ 		vm_cache_geometry_colors = ((arm_cache_ccsidr_info.bits.NumSets + 1) * cpuid_cache_info_p->c_linesz) / PAGE_SIZE;
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++		extern void yukino_trace_stage(unsigned);
++		yukino_trace_stage(0x5A); /* M56: L2/L3 geometry done, before first kprintf */
++#endif
+ 		kprintf(" vm_cache_geometry_colors: %d\n", vm_cache_geometry_colors);
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++		extern void yukino_trace_stage(unsigned);
++		yukino_trace_stage(0x5B); /* M56: first kprintf returned */
++#endif
+ 	} else {
+ 		cpuid_cache_info_p->c_l2size = 0;
+ 
+@@ -406,6 +414,10 @@
+ 		cpuid_cache_info_p->c_isize = (arm_cache_ccsidr_info.bits.NumSets + 1) * c_linesz * c_assoc;
+ 	}
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_trace_stage(unsigned);
++	yukino_trace_stage(0x5C); /* M56: L1 I-cache block done (or conditionally skipped) */
++#endif
+ 	if (cpuid_cache_info_p == cpuid_cache_info_boot_cpu) {
+ 		cpuid_cache_info_p->c_valid = true;
+ 	} else {

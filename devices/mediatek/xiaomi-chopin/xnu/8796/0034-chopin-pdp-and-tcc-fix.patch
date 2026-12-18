@@ -1,0 +1,11 @@
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -42,6 +42,8 @@
+     "     'IONameMatch' = 'arm,armv8'; 'IOProbeScore' = 10000:32; },"
+     "   { 'IOClass' = AppleKeyStore; 'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = AppleKeyStore; },"
++    "   { 'IOClass' = AppleIPAppender; 'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = AppleIPAppender; },"
+     "   { 'IOClass' = IOWatchdog; 'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = IOWatchdog; },"
+     "   { 'IOClass' = IOCoreSurfaceRoot; 'IOProviderClass' = IOResources;"

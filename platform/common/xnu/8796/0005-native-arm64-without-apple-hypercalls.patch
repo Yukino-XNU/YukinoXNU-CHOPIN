@@ -1,0 +1,71 @@
+--- a/config/MASTER.arm64.MacOSX
++++ b/config/MASTER.arm64.MacOSX
+@@ -58,7 +58,7 @@
+ #  PERF_DBG_DEV =   [ PERF_DBG_BASE lock_stats zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace ]
+ #  PERF_DBG_DEBUG = [ PERF_DBG_BASE lock_stats zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace ]
+ #if SOC_IS_VIRTUALIZED
+-#  PARAVIRT_BASE =  [ config_pv_ticket ]
++#  PARAVIRT_BASE =  [ ]
+ #else
+ #  PARAVIRT_BASE =  [ ]
+ #endif /*SOC_IS_VIRTUALIZED*/
+--- a/osfmk/arm64/arm64_hypercall.c
++++ b/osfmk/arm64/arm64_hypercall.c
+@@ -32,7 +32,7 @@
+ 
+ #include "hv_hvc.h"
+ 
+-#if APPLEVIRTUALPLATFORM
++#if APPLEVIRTUALPLATFORM && !defined(YUKINO_EXPERIMENTAL_CLANG)
+ 
+ static inline void
+ regs_to_uuid(const uint32_t (*const regs)[4], uuid_string_t uuid_str)
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -95,7 +95,7 @@
+ extern void exc_vectors_table;
+ #endif /* __ARM_KERNEL_PROTECT__ */
+ 
+-#if APPLEVIRTUALPLATFORM
++#if APPLEVIRTUALPLATFORM && !defined(YUKINO_EXPERIMENTAL_CLANG)
+ extern void __attribute__((noreturn)) arm64_prepare_for_sleep(boolean_t deep_sleep, unsigned int cpu, uint64_t entry_pa);
+ #else
+ extern void __attribute__((noreturn)) arm64_prepare_for_sleep(boolean_t deep_sleep);
+@@ -342,7 +342,7 @@
+ 		cpu_data_ptr->cpu_reset_handler = (uintptr_t)0;
+ 		__builtin_arm_dsb(DSB_ISH);
+ 		CleanPoU_Dcache();
+-#if APPLEVIRTUALPLATFORM
++#if APPLEVIRTUALPLATFORM && !defined(YUKINO_EXPERIMENTAL_CLANG)
+ 		arm64_prepare_for_sleep(deep_sleep, cpu_data_ptr->cpu_number, ml_vtophys((vm_offset_t)&LowResetVectorBase));
+ #else
+ 		arm64_prepare_for_sleep(deep_sleep);
+@@ -1083,7 +1083,7 @@
+ 		mt_sleep();
+ #endif /* MONOTONIC */
+ 		/* ARM64-specific preparation */
+-#if APPLEVIRTUALPLATFORM
++#if APPLEVIRTUALPLATFORM && !defined(YUKINO_EXPERIMENTAL_CLANG)
+ 		arm64_prepare_for_sleep(true, cpu_data_ptr->cpu_number, ml_vtophys((vm_offset_t)&LowResetVectorBase));
+ #else
+ 		arm64_prepare_for_sleep(true);
+@@ -1117,7 +1117,7 @@
+ 		}
+ 
+ 		/* ARM64-specific preparation */
+-#if APPLEVIRTUALPLATFORM
++#if APPLEVIRTUALPLATFORM && !defined(YUKINO_EXPERIMENTAL_CLANG)
+ 		arm64_prepare_for_sleep(true, cpu_data_ptr->cpu_number, ml_vtophys((vm_offset_t)&LowResetVectorBase));
+ #else
+ 		arm64_prepare_for_sleep(true);
+--- a/osfmk/arm64/machine_routines_asm.s
++++ b/osfmk/arm64/machine_routines_asm.s
+@@ -841,7 +841,7 @@
+ LEXT(arm64_prepare_for_sleep)
+ 	PUSH_FRAME
+ 
+-#if APPLEVIRTUALPLATFORM
++#if APPLEVIRTUALPLATFORM && !defined(YUKINO_EXPERIMENTAL_CLANG)
+ 
+ #define PSCI_FN_ID_CPU_OFF			0x84000002
+ #define PSCI_FN_ID_SYSTEM_SUSPEND	0xC400000E

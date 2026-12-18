@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/apple-oss-distributions/bootp",
+  "commit": "63cb751ca6a4e148704a701090481fd9a895dda0",
+  "files": {
+    "bootplib/bpflib.c": "d3cda572b4d37d07264491d1198ccb1e7fbd8de99aabf9e8c543b426899b86ae",
+    "IPConfiguration.bproj/arp_session.c": "a3e207158d34bbb3dc08a2b8d6a992e52b0bbc43b4671ec8ffb1108b562fc8ad",
+    "IPConfiguration.bproj/bootp_session.c": "55d8ff6e54b6dea40a5f8242c8e5994fe64b3029ae2510dc0cd433af0584d5c7",
+    "bootplib/udp_transmit.c": "f9a3013d37846cf7515604832878d414812ed2e0bb3de914f38069c6646538fa"
+  },
+  "scope": "IP configuration/BPF protocol reference only; no third-party implementation compiled",
+  "requirements": [
+    "Register DLT_EN10MB before BIOCSETIF",
+    "Expose complete Ethernet RX frames to BPF before stripping headers",
+    "BPF raw writes must reach the driver output callback",
+    "Capture and ordinary BSD input share the same received frame"
+  ]
+}

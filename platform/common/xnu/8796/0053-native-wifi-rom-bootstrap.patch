@@ -1,0 +1,10 @@
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -35,3 +35,7 @@
+ libkern/yukino/mediatek_gen3.c optional iokitcpp
+ libkern/yukino/platform_pcie.c optional iokitcpp
+ libkern/yukino/xnu_wifi.c optional iokitcpp
++libkern/yukino/gpio_mediatek.c optional iokitcpp
++libkern/yukino/power.c optional iokitcpp
++libkern/yukino/rom.c optional iokitcpp
++libkern/yukino/command.c optional iokitcpp

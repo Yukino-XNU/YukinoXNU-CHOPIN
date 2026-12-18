@@ -1,0 +1,77 @@
+--- a/bsd/kern/yukino_amfi.c
++++ b/bsd/kern/yukino_amfi.c
+@@ -15,6 +15,7 @@
+ #include <pexpert/pexpert.h>
+ #include <sys/mount.h>
+ #include <sys/proc.h>
++#include <sys/priv.h>
+ #include <sys/systm.h>
+ #include <sys/ubc_internal.h>
+ #include <sys/vnode.h>
+@@ -301,6 +302,55 @@
+ 	return false;
+ }
+ 
++/* Explicit unconfined iOS development policy, not a sandbox engine.
++ * Unconfined development mode: access checks allow; paths/extensions are absent. */
++static int yukino_sandbox_call(struct proc *p __unused,int call,user_addr_t argument)
++{
++    switch(call){
++    case 0:case 1:case 2:case 3:case 0x15:return 0;
++    case 5: {
++        uint64_t args[7];
++        static const char tok[] = "yukino-sb-ext";
++        int err;
++        if (argument == (user_addr_t)0)
++            return EINVAL;
++        err = copyin(argument, args, sizeof(args));
++        if (err != 0)
++            return err;
++        if (args[4] == 0)
++            return EINVAL;
++        return copyout(tok, (user_addr_t)args[4], sizeof(tok));
++    }
++    case 6: {
++        uint64_t args[3];
++        uint64_t handle = 1;
++        int err;
++        if (argument == (user_addr_t)0)
++            return EINVAL;
++        err = copyin(argument, args, sizeof(args));
++        if (err != 0)
++            return err;
++        if (args[2] == 0)
++            return EINVAL;
++        return copyout(&handle, (user_addr_t)args[2], sizeof(handle));
++    }
++    case 7:case 8:return 0;
++    case 4:case 0x43:return ENOENT;
++    default:return 0;
++    }
++}
++static int yukino_sandbox_privilege(kauth_cred_t cred __unused,int privilege)
++{
++    return privilege==PRIV_WORK_INTERVAL && csproc_get_platform_binary(current_proc()) ? 0:EPERM;
++}
++static const struct mac_policy_ops yukino_sandbox_ops={
++    .mpo_policy_syscall=yukino_sandbox_call,.mpo_priv_grant=yukino_sandbox_privilege,
++};
++static struct mac_policy_conf yukino_sandbox_conf={
++    .mpc_name="Sandbox",.mpc_fullname="YukinoXNU unconfined iOS development policy",.mpc_ops=&yukino_sandbox_ops,
++};
++static mac_policy_handle_t yukino_sandbox_handle;
++
+ static const struct mac_policy_ops yukino_amfi_mac_ops = {
+ 	.mpo_vnode_check_signature = yukino_amfi_vnode_check_signature,
+ };
+@@ -323,5 +375,10 @@
+ 	int error = mac_policy_register(&yukino_amfi_mac_conf, &yukino_amfi_mac_handle, NULL);
+ 	printf("YukinoXNU iOS: platform binary policy %s (%d)\n",
+ 	    error ? "NOT registered" : "registered", error);
++    int enabled=0;
++    if(PE_parse_boot_argn("yukino-sandbox-test",&enabled,sizeof(enabled)) && enabled==1){
++        error=mac_policy_register(&yukino_sandbox_conf,&yukino_sandbox_handle,NULL);
++        printf("YukinoXNU: unconfined Sandbox test policy status=%d\n",error);
++    }
+ }
+ #endif /* YUKINO_EXPERIMENTAL_CLANG */

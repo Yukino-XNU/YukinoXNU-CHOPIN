@@ -1,0 +1,43 @@
+/dts-v1/;
+
+/* QEMU-only test device tree for the chopin diagnostic build.
+ *
+ * It provides a bounded 128 MiB RAM bank plus a fake ramoops window inside RAM
+ * (never a chopin physical address) so the diagnostic image can exercise FDT
+ * validation, memory planning, pstore attach, RAM-ring replay, persistent writes
+ * and the exception path at run time under qemu-system-aarch64 -M virt.
+ * This file is a test fixture, not a device description. */
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	model = "YukinoXNU QEMU chopin diagnostic fixture";
+	compatible = "mediatek,MT6893";
+
+	chosen {
+		bootargs = "console=tty0 ramoops.mem_address=0x47000000 ramoops.mem_size=0xe0000 ramoops.console_size=0x40000 ramoops.pmsg_size=0x10000";
+	};
+
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x0 0x8000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		mblock-17-pstore {
+			reg = <0x0 0x47000000 0x0 0xe0000>;
+			compatible = "mediatek,pstore";
+			no-map;
+		};
+
+		mblock-19-framebuffer {
+			reg = <0x0 0x47100000 0x0 0x100000>;
+			compatible = "mediatek,framebuffer";
+			no-map;
+		};
+	};
+};

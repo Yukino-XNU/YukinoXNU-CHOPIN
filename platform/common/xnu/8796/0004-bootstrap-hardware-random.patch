@@ -1,0 +1,176 @@
+--- a/osfmk/vm/vm_kern.c
++++ b/osfmk/vm/vm_kern.c
+@@ -94,6 +94,9 @@
+ #include <os/hash.h>
+ #include <kern/zalloc_internal.h>
+ #include <libkern/crypto/rand.h>
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <lk/xnu_random.h>
++#endif
+ 
+ /*
+  *	Variables exported by this module.
+@@ -2447,6 +2450,11 @@
+ static void
+ kmem_crypto_init(void)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	if (!crypto_init) {
++		yukino_random_bootstrap();
++	}
++#endif
+ 	vm_size_t ctx_size = crypto_random_kmem_ctx_size();
+ 
+ 	for (uint32_t i = 0; i < KMEM_NUM_SIZECLASS; i++) {
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -99,6 +99,10 @@
+ libkern/crypto/corecrypto_aes.c			optional crypto
+ libkern/crypto/corecrypto_aesxts.c		optional crypto
+ libkern/crypto/corecrypto_rand.c		optional crypto
++libkern/yukino/kernel_random.c		optional crypto
++libkern/yukino/random.c			optional crypto
++libkern/yukino/seed.c			optional crypto
++libkern/yukino/arm64.c			optional crypto
+ libkern/crypto/corecrypto_rsa.c		    optional crypto
+ libkern/crypto/corecrypto_chacha20poly1305.c	optional	crypto
+ 
+--- a/libkern/crypto/corecrypto_rand.c
++++ b/libkern/crypto/corecrypto_rand.c
+@@ -29,6 +29,10 @@
+ #include <libkern/crypto/crypto_internal.h>
+ #include <corecrypto/ccrng.h>
+ #include <libkern/crypto/rand.h>
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <lk/entropy.h>
++#include <lk/xnu_random.h>
++#endif
+ 
+ int
+ cc_rand_generate(void *out, size_t outlen)
+@@ -36,6 +40,11 @@
+ 	struct ccrng_state *rng_state = NULL;
+ 	int error = -1;
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	if (!g_crypto_funcs) {
++		return lk_entropy_fill(out, outlen);
++	}
++#endif
+ 	if (g_crypto_funcs) {
+ 		rng_state = g_crypto_funcs->ccrng_fn(&error);
+ 		if (rng_state != NULL) {
+@@ -58,7 +67,14 @@
+ 	void *random,
+ 	size_t random_size)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	/* Keep kmem's source fixed for the lifetime of its allocated contexts,
++	 * even if a full provider is registered later. */
++	(void)ctx;
++	yukino_random_require(random, random_size);
++#else
+ 	g_crypto_funcs->random_generate_fn(ctx, random, random_size);
++#endif
+ }
+ 
+ void
+@@ -67,18 +83,31 @@
+ 	uint64_t bound,
+ 	uint64_t *random)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	(void)ctx;
++	yukino_random_uniform(bound, random);
++#else
+ 	g_crypto_funcs->random_uniform_fn(ctx, bound, random);
++#endif
+ }
+ 
+ size_t
+ crypto_random_kmem_ctx_size(void)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	return sizeof(uint64_t);
++#else
+ 	return g_crypto_funcs->random_kmem_ctx_size_fn();
++#endif
+ }
+ 
+ void
+ crypto_random_kmem_init(
+ 	crypto_random_ctx_t ctx)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	*(uint64_t *)ctx = 0;
++#else
+ 	g_crypto_funcs->random_kmem_init_fn(ctx);
++#endif
+ }
+--- a/osfmk/prng/prng_random.c
++++ b/osfmk/prng/prng_random.c
+@@ -40,6 +40,10 @@
+ #include <corecrypto/ccdrbg.h>
+ #include <corecrypto/cckprng.h>
+ #include <corecrypto/ccsha2.h>
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <lk/xnu_random.h>
++#include <sys/errno.h>
++#endif
+ 
+ static struct cckprng_ctx *prng_ctx;
+ 
+@@ -257,6 +261,12 @@
+ void
+ read_frandom(void * buffer, u_int numBytes)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	if (!prng_ready) {
++		yukino_random_require(buffer, numBytes);
++		return;
++	}
++#endif
+ 	read_erandom(buffer, numBytes);
+ }
+ 
+@@ -286,7 +296,14 @@
+ 	assert(cpu != master_cpu);
+ 
+ 	if (!prng_ready) {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++		uint64_t probe;
++		yukino_random_require(&probe, sizeof(probe));
++		cc_clear(sizeof(probe), &probe);
++		return;
++#else
+ 		panic("random_cpu_init: kernel prng has not been installed");
++#endif
+ 	}
+ 
+ 	prng_funcs.initgen(prng_ctx, cpu);
+@@ -296,6 +313,12 @@
+ void
+ read_random(void * buffer, u_int numbytes)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	if (!prng_ready) {
++		yukino_random_require(buffer, numbytes);
++		return;
++	}
++#endif
+ 	prng_funcs.refresh(prng_ctx);
+ 	read_random_generate(buffer, numbytes);
+ }
+@@ -338,6 +361,12 @@
+ int
+ write_random(void * buffer, u_int numbytes)
+ {
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	/* A stateless hardware source has no writable seed pool. */
++	if (!prng_ready) {
++		return ENOTSUP;
++	}
++#endif
+ 	uint8_t seed[SHA256_DIGEST_LENGTH];
+ 	SHA256_CTX ctx;
+ 

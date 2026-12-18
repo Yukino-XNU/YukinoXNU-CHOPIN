@@ -1,0 +1,29 @@
+--- a/pexpert/pexpert/arm64/VMAPPLE.h
++++ b/pexpert/pexpert/arm64/VMAPPLE.h
+@@ -42,7 +42,7 @@
+ 
+ #define __ARM_PAN_AVAILABLE__     1
+ #define __ARM_16K_PG__            1
+-#define __ARM_RANGE_TLBI__        1
++/* MT6893 (Cortex-A78/A55) is ARMv8.2-A and lacks FEAT_TLBIRANGE */
+ 
+ #define ARM_PARAMETERIZED_PMAP    1
+ #define __ARM_MIXED_PAGE_SIZE__   1
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -4555,10 +4555,15 @@
+ 
+ #if __ARM_MIXED_PAGE_SIZE__
+ 	if (__improbable(do_commpage_flush)) {
++#if __ARM_RANGE_TLBI__
+ 		const uint64_t commpage_shift = cpu_data_ptr->commpage_page_shift;
+ 		const uint64_t rtlbi_param = generate_rtlbi_param((ppnum_t)_COMM_PAGE64_NESTING_SIZE >> commpage_shift,
+ 		    0, _COMM_PAGE64_NESTING_START, commpage_shift);
+ 		flush_core_tlb_allrange_async(rtlbi_param);
++#else
++		do_asid_flush = false;
++		flush_core_tlb_async();
++#endif
+ 	}
+ #endif
+ 	if (__improbable(do_asid_flush)) {

@@ -1,0 +1,35 @@
+--- a/bsd/kern/uipc_socket.c
++++ b/bsd/kern/uipc_socket.c
+@@ -1833,6 +1833,7 @@
+ 	    (error = sodisconnectlocked(so)) != 0)) {
+ 		error = EISCONN;
+ 	} else {
++		int necp_attr_err = 0;
+ 		/*
+ 		 * For TCP, check if destination address is a tracker and mark the socket accordingly
+ 		 * (only if it hasn't been marked yet).
+@@ -1846,9 +1847,7 @@
+ 				if (metadata.flags & SO_TRACKER_ATTRIBUTE_FLAGS_APP_APPROVED) {
+ 					so->so_flags1 |= SOF1_APPROVED_APP_DOMAIN;
+ 				}
+-				if (necp_set_socket_domain_attributes(so, metadata.domain, metadata.domain_owner)) {
+-					printf("connectx() - failed necp_set_socket_domain_attributes");
+-				}
++				necp_attr_err = necp_set_socket_domain_attributes(so, metadata.domain, metadata.domain_owner);
+ 			}
+ 		}
+ 
+@@ -1907,6 +1906,13 @@
+ 				}
+ 			}
+ 		}
++		if (necp_attr_err != 0) {
++			static uint32_t cnx_diag_cnt = 0;
++			if (cnx_diag_cnt < 16) {
++				cnx_diag_cnt++;
++				printf("YN:cnx #%u necp=%d rc=%d af=%d\n", cnx_diag_cnt, necp_attr_err, error, dst ? (int)dst->sa_family : -1);
++			}
++		}
+ 	}
+ 
+ 	return error;

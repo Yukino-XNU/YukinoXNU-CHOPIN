@@ -1,0 +1,24 @@
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -17,3 +17,8 @@
+ 
+ libkern/yukino/kernel_surface.cpp optional iokitcpp
+ libkern/yukino/kernel_framebuffer.cpp optional iokitcpp
++
++libkern/yukino/kernel_hid.cpp optional iokitcpp
++iokit/Kernel/arm/yukino_hid/IOHIDEvent.cpp optional iokitcpp
++iokit/Kernel/arm/yukino_hid/IOHIDEventServiceQueue.cpp optional iokitcpp
++iokit/Kernel/arm/yukino_hid/IOHIDEventServiceUserClient.cpp optional iokitcpp
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -48,6 +48,10 @@
+     "     'IOMatchCategory' = IOCoreSurfaceRoot; },"
+     "   { 'IOClass' = AppleCLCD; 'IOProviderClass' = IOPlatformDevice;"
+     "     'IONameMatch' = 'yukino,framebuffer'; },"
++    "   { 'IOClass' = YukinoHIDButtons; 'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = YukinoHIDButtons; },"
++    "   { 'IOClass' = YukinoHIDTouch; 'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = YukinoHIDTouch; },"
+ #endif
+     "   {"
+     "     'IOClass'         = IOPanicPlatform;"

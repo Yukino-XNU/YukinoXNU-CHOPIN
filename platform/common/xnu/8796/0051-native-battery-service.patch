@@ -1,0 +1,23 @@
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -22,3 +22,9 @@
+ iokit/Kernel/arm/yukino_hid/IOHIDEvent.cpp optional iokitcpp
+ iokit/Kernel/arm/yukino_hid/IOHIDEventServiceQueue.cpp optional iokitcpp
+ iokit/Kernel/arm/yukino_hid/IOHIDEventServiceUserClient.cpp optional iokitcpp
++libkern/yukino/kernel_battery.cpp optional iokitcpp
++libkern/yukino/bq28z610.c optional iokitcpp
++libkern/yukino/mt6375.c optional iokitcpp
++libkern/yukino/i2c_mediatek.c optional iokitcpp
++libkern/yukino/kernel_i2c.c optional iokitcpp
++libkern/yukino/xnu_power.c optional iokitcpp
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -52,6 +52,8 @@
+     "     'IOMatchCategory' = YukinoHIDButtons; },"
+     "   { 'IOClass' = YukinoHIDTouch; 'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = YukinoHIDTouch; },"
++    "   { 'IOClass' = AppleSmartBattery; 'IOProviderClass' = IOResources;"
++    "     'IOMatchCategory' = AppleSmartBattery; },"
+ #endif
+     "   {"
+     "     'IOClass'         = IOPanicPlatform;"

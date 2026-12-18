@@ -1,0 +1,67 @@
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+index 562118f..fd7cfc6 100644
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -1904,6 +1904,8 @@ yukino_check_console_mappings(boot_args *args)
+ }
+ #endif
+ 
++vm_offset_t global_yukino_chopin_fb_va = 0;
++
+ void
+ arm_vm_init(uint64_t memory_size, boot_args * args)
+ {
+@@ -2433,6 +2435,53 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 		cpu_l1_tte++;
+ 	}
+ 
++	/*
++	 * CHOPIN: reserve the inherited framebuffer VA at the new virtual-space
++	 * start.  The bootstrap loop above allocated the L3 table covering it.
++	 * Check every page first; only publish the alias if all 638 entries are
++	 * invalid and each page's L3 table exists.
++	 */
++	extern vm_offset_t virtual_space_start;
++	vm_offset_t yukino_chopin_fb_va = 0;
++	if ((args->Video.v_baseAddr == 0x78E0C000ULL ||
++	     args->Video.v_baseAddr == 0x453EC000ULL) &&
++	    args->Video.v_height != 0 && args->Video.v_rowBytes != 0) {
++		vm_size_t fb_size = round_page((vm_size_t)args->Video.v_height *
++		    (vm_size_t)args->Video.v_rowBytes);
++		vm_offset_t fb_va = dynamic_memory_begin;
++		unsigned fb_pages = (unsigned)(fb_size / ARM_PGBYTES);
++		boolean_t fb_ok = (fb_size == 0x9F8000ULL);
++		for (unsigned i = 0; fb_ok && i < fb_pages; i++) {
++			vm_offset_t page_va = fb_va + (vm_offset_t)i * ARM_PGBYTES;
++			tt_entry_t *l2 = arm_kva_to_tte(page_va);
++			if (l2 == NULL || (*l2 & ARM_TTE_TYPE_MASK) != ARM_TTE_TYPE_TABLE) {
++				fb_ok = FALSE;
++				break;
++			}
++			pt_entry_t *l3 = (pt_entry_t *)phystokv(*l2 & ARM_TTE_TABLE_MASK);
++			unsigned idx = (unsigned)((page_va & ARM_TT_L2_OFFMASK) >> ARM_TT_L3_SHIFT);
++			if (idx >= 2048 || l3[idx] != ARM_PTE_TYPE_FAULT) {
++				fb_ok = FALSE;
++			}
++		}
++		if (fb_ok) {
++			for (unsigned i = 0; i < fb_pages; i++) {
++				vm_offset_t page_va = fb_va + (vm_offset_t)i * ARM_PGBYTES;
++				tt_entry_t *l2 = arm_kva_to_tte(page_va);
++				pt_entry_t *l3 = (pt_entry_t *)phystokv(*l2 & ARM_TTE_TABLE_MASK);
++				unsigned idx = (unsigned)((page_va & ARM_TT_L2_OFFMASK) >> ARM_TT_L3_SHIFT);
++				l3[idx] = (args->Video.v_baseAddr + (vm_offset_t)i * ARM_PGBYTES) |
++				    ARM_PTE_TYPE | ARM_PTE_AF |
++				    ARM_PTE_SH(SH_OUTER_MEMORY) |
++				    ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB) |
++				    ARM_PTE_AP(AP_RWNA) | ARM_PTE_NX;
++			}
++			yukino_chopin_fb_va = fb_va;
++			virtual_space_start = fb_va + fb_size;
++		}
++	}
++	global_yukino_chopin_fb_va = yukino_chopin_fb_va;
++
+ #if defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR)
+ 	/*
+ 	 * In this configuration, the bootstrap mappings (arm_vm_init) and

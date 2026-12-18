@@ -1,0 +1,82 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -362,6 +362,10 @@
+ #endif /* defined(HAS_APPLE_PAC) */
+ 
+ 	PE_init_platform(FALSE, args); /* Get platform expert set up */
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	extern void yukino_random_init(void);
++	yukino_random_init();
++#endif
+ 
+ #if __arm64__
+ 	configure_timer_apple_regs();
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -105,6 +105,12 @@
+ libkern/yukino/random.c			optional crypto
+ libkern/yukino/seed.c			optional crypto
+ libkern/yukino/arm64.c			optional crypto
++libkern/yukino/secure_provider.c optional crypto
++libkern/yukino/smccc.s optional crypto
++libkern/yukino/display.c optional crypto
++libkern/yukino/console.c optional crypto
++libkern/yukino/layout.c optional crypto
++libkern/yukino/builtin.c optional crypto
+ libkern/crypto/corecrypto_rsa.c		    optional crypto
+ libkern/crypto/corecrypto_chacha20poly1305.c	optional	crypto
+ 
+--- a/pexpert/pexpert/arm/protos.h
++++ b/pexpert/pexpert/arm/protos.h
+@@ -47,7 +47,8 @@
+ 	SERIAL_DOCKCHANNEL=0x2,
+ 	SERIAL_PI3_UART=0x4,
+ 	SERIAL_VMAPPLE_UART=0x8,
+-	SERIAL_DCC_UART=0x10
++	SERIAL_DCC_UART=0x10,
++	SERIAL_YUKINO_FBCON=0x20
+ } serial_device_t;
+ 
+ kern_return_t serial_irq_enable(serial_device_t device);
+--- a/pexpert/arm/pe_serial.c
++++ b/pexpert/arm/pe_serial.c
+@@ -697,6 +697,20 @@
+ 	gPESF = fns;
+ }
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++#include <lk/xnu_console.h>
++static void yukino_fb_init(void) { (void)yukino_console_probe(); }
++static unsigned int yukino_fb_tx_ready(void) { return 1; }
++static void yukino_fb_tx(uint8_t ch) { yukino_console_putc(ch); }
++static unsigned int yukino_fb_rx_ready(void) { return 0; }
++static uint8_t yukino_fb_rx(void) { return 0; }
++SECURITY_READ_ONLY_LATE(static struct pe_serial_functions) yukino_fb_functions = {
++    .init = yukino_fb_init, .transmit_ready = yukino_fb_tx_ready,
++    .transmit_data = yukino_fb_tx, .receive_ready = yukino_fb_rx_ready,
++    .receive_data = yukino_fb_rx, .device = SERIAL_YUKINO_FBCON
++};
++#endif
++
+ #if HIBERNATION
+ /**
+  * Transitions the serial driver into a mode that can be run in the hibernation
+@@ -769,6 +783,9 @@
+ 		return 1;
+ 	}
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++    if (yukino_console_probe()) register_serial_functions(&yukino_fb_functions);
++#endif
+ 	soc_base = pe_arm_get_soc_base_phys();
+ 
+ 	if (soc_base == 0) {
+--- a/osfmk/conf/files.arm64
++++ b/osfmk/conf/files.arm64
+@@ -104,3 +104,6 @@
+ osfmk/arm/counter.c	standard
+ 
+ osfmk/arm64/yukino_irq.c standard
++
++osfmk/arm64/yukino_console.c standard
++osfmk/arm64/yukino_display.c standard

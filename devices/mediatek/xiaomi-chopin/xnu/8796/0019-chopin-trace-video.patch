@@ -1,0 +1,13 @@
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -2267,6 +2267,10 @@
+     yukino_trace_values(0xfd, sctlr, tcr, cpacr);
+     yukino_check_console_mappings(args);
+     yukino_trace_stage(0x11);
++    yukino_trace_values(0x12,
++        args->Video.v_baseAddr,
++        args->Video.v_rowBytes,
++        ((uint64_t)args->Video.v_width << 32) | args->Video.v_height);
+     if (yukino_fb && yukino_console_activate() != 1)
+         panic("YukinoXNU: final console activation failed");
+     yukino_trace_fault_leave();

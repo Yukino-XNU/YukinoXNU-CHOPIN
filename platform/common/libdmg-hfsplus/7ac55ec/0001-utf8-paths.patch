@@ -1,0 +1,79 @@
+--- a/hfs/catalog.c
++++ b/hfs/catalog.c
+@@ -301,14 +301,30 @@
+ }
+ 
+ void ASCIIToUnicode(const char* ascii, HFSUniStr255* unistr) {
+-  int count;
+-  
+-  count = 0;
+-  while(ascii[count] != '\0') {
+-    unistr->unicode[count] = ascii[count];
+-    count++;
+-  }
+-  
++  const unsigned char *p = (const unsigned char *)ascii;
++  unsigned count = 0;
++  while (*p) {
++    uint32_t c = *p++;
++    unsigned extra = 0;
++    uint32_t minimum = 0;
++    if (c >= 0xf0 && c <= 0xf4) { c &= 7; extra = 3; minimum = 0x10000; }
++    else if (c >= 0xe0 && c <= 0xef) { c &= 15; extra = 2; minimum = 0x800; }
++    else if (c >= 0xc2 && c <= 0xdf) { c &= 31; extra = 1; minimum = 0x80; }
++    else if (c >= 0x80) hfs_panic("invalid UTF-8 filename");
++    for (unsigned i = 0; i < extra; ++i) {
++      if ((*p & 0xc0) != 0x80) hfs_panic("truncated UTF-8 filename");
++      c = (c << 6) | (*p++ & 63);
++    }
++    if (c < minimum || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff))
++      hfs_panic("invalid Unicode scalar in filename");
++    if (c == ':') c = '/'; /* HFS POSIX name translation */
++    if (count + (c >= 0x10000 ? 2 : 1) > 255) hfs_panic("HFS filename exceeds 255 UTF-16 units");
++    if (c >= 0x10000) {
++      c -= 0x10000;
++      unistr->unicode[count++] = 0xd800 | (c >> 10);
++      unistr->unicode[count++] = 0xdc00 | (c & 1023);
++    } else unistr->unicode[count++] = c;
++  }
+   unistr->length = count;
+ }
+ 
+--- a/hfs/utility.c
++++ b/hfs/utility.c
+@@ -16,15 +16,25 @@
+ }
+ 
+ char* unicodeToAscii(HFSUniStr255* str) {
+-  int i;
+-  char* toReturn;
+-  
+-  toReturn = (char*) malloc(sizeof(char) * (str->length + 1));
+-  
+-  for(i = 0; i < str->length; i++) {
+-    toReturn[i] = (char)(str->unicode[i] & 0xff);
++  char *result = malloc((size_t)str->length * 4 + 1), *p = result;
++  ASSERT(result != NULL, "Unicode filename allocation");
++  for (unsigned i = 0; i < str->length; ++i) {
++    uint32_t c = str->unicode[i];
++    if (c == '/') c = ':'; /* HFS POSIX name translation */
++    if (c >= 0xd800 && c <= 0xdbff) {
++      if (i + 1 >= str->length || str->unicode[i+1] < 0xdc00 || str->unicode[i+1] > 0xdfff)
++        hfs_panic("invalid UTF-16 filename");
++      c = 0x10000 + ((c - 0xd800) << 10) + (str->unicode[++i] - 0xdc00);
++    } else if (c >= 0xdc00 && c <= 0xdfff) hfs_panic("invalid UTF-16 filename");
++    if (c < 0x80) *p++ = c;
++    else if (c < 0x800) { *p++ = 0xc0 | (c >> 6); *p++ = 0x80 | (c & 63); }
++    else if (c < 0x10000) {
++      *p++ = 0xe0 | (c >> 12); *p++ = 0x80 | ((c >> 6) & 63); *p++ = 0x80 | (c & 63);
++    } else {
++      *p++ = 0xf0 | (c >> 18); *p++ = 0x80 | ((c >> 12) & 63);
++      *p++ = 0x80 | ((c >> 6) & 63); *p++ = 0x80 | (c & 63);
++    }
+   }
+-  toReturn[i] = '\0';
+-  
+-  return toReturn;
++  *p = 0;
++  return result;
+ }

@@ -1,0 +1,115 @@
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -7810,6 +7810,7 @@
+  *                !0                      errno value
+  *
+  */
++#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
+ int
+ fchmod_extended(proc_t p, struct fchmod_extended_args *uap, __unused int32_t *retval)
+ {
+@@ -8744,6 +8745,96 @@
+ 
+ 	error = VNOP_CLONEFILE(fvp, tdvp, &tvp, cnp, &nva, vnop_flags, ctx);
+ 
++	if (error == ENOTSUP && tvp == NULLVP) {
++		if (v_type == VREG) {
++			struct vnode_attr sva;
++			VATTR_INIT(&sva);
++			VATTR_WANTED(&sva, va_data_size);
++			VATTR_WANTED(&sva, va_modify_time);
++			VATTR_WANTED(&sva, va_create_time);
++			error = vnode_getattr(fvp, &sva, ctx);
++			if (error == 0) {
++				if (VATTR_IS_ACTIVE(&nva, va_flags)) {
++					nva.va_flags &= ~UF_COMPRESSED;
++				}
++				error = VNOP_CREATE(tdvp, &tvp, cnp, &nva, ctx);
++			}
++			if (error == 0 && tvp != NULLVP) {
++				uint64_t fsize = VATTR_IS_SUPPORTED(&sva, va_data_size) ? sva.va_data_size : 0;
++				if (fsize > 0) {
++					int src_open = (VNOP_OPEN(fvp, FREAD, ctx) == 0);
++					int dst_open = (VNOP_OPEN(tvp, FWRITE, ctx) == 0);
++					size_t csz = (fsize < 65536ULL) ? (size_t)fsize : 65536U;
++					void *cbuf = kalloc_data(csz, Z_WAITOK);
++					if (cbuf == NULL) {
++						error = ENOMEM;
++					} else {
++						off_t off = 0;
++						while (off < (off_t)fsize) {
++							int chunk = ((off_t)fsize - off > (off_t)csz) ? (int)csz : (int)((off_t)fsize - off);
++							int rresid = 0, wresid = 0;
++							error = vn_rdwr(UIO_READ, fvp, (caddr_t)cbuf, chunk, off,
++							    UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), &rresid,
++							    vfs_context_proc(ctx));
++							int got = chunk - rresid;
++							if (error != 0 || got <= 0) {
++								break;
++							}
++							error = vn_rdwr(UIO_WRITE, tvp, (caddr_t)cbuf, got, off,
++							    UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), &wresid,
++							    vfs_context_proc(ctx));
++							if (error == 0 && wresid != 0) {
++								error = EIO;
++							}
++							if (error != 0) {
++								break;
++							}
++							off += got;
++						}
++						kfree_data(cbuf, csz);
++					}
++					if (dst_open) {
++						(void)VNOP_CLOSE(tvp, FWRITE, ctx);
++					}
++					if (src_open) {
++						(void)VNOP_CLOSE(fvp, FREAD, ctx);
++					}
++				}
++				if (error == 0) {
++					struct vnode_attr tva;
++					VATTR_INIT(&tva);
++					if (VATTR_IS_SUPPORTED(&sva, va_modify_time)) {
++						VATTR_SET(&tva, va_modify_time, sva.va_modify_time);
++					}
++					if (VATTR_IS_SUPPORTED(&sva, va_create_time)) {
++						VATTR_SET(&tva, va_create_time, sva.va_create_time);
++					}
++					(void)vnode_setattr(tvp, &tva, ctx);
++				} else {
++					(void)VNOP_REMOVE(tdvp, tvp, cnp, 0, ctx);
++					vnode_put(tvp);
++					tvp = NULLVP;
++				}
++			}
++		} else if (v_type == VLNK) {
++			char *lbuf = kalloc_data(MAXPATHLEN, Z_WAITOK);
++			if (lbuf == NULL) {
++				error = ENOMEM;
++			} else {
++				uio_t luio = uio_create(1, 0, UIO_SYSSPACE, UIO_READ);
++				uio_addiov(luio, CAST_USER_ADDR_T(lbuf), MAXPATHLEN - 1);
++				error = VNOP_READLINK(fvp, luio, ctx);
++				if (error == 0) {
++					size_t llen = (size_t)((MAXPATHLEN - 1) - uio_resid(luio));
++					lbuf[llen] = 0;
++					error = VNOP_SYMLINK(tdvp, &tvp, cnp, &nva, lbuf, ctx);
++				}
++				uio_free(luio);
++				kfree_data(lbuf, MAXPATHLEN);
++			}
++		}
++	}
++
+ 	if (!error && tvp) {
+ 		int     update_flags = 0;
+ #if CONFIG_FSE
+@@ -8902,6 +8993,7 @@
+ 	return error;
+ }
+ 
++#pragma clang attribute pop
+ static int
+ rename_submounts_callback(mount_t mp, void *arg)
+ {

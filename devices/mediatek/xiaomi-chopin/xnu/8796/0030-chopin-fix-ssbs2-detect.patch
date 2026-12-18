@@ -1,0 +1,23 @@
+--- a/pexpert/pexpert/arm64/VMAPPLE.h
++++ b/pexpert/pexpert/arm64/VMAPPLE.h
+@@ -38,7 +38,7 @@
+ #define CPU_HAS_APPLE_PAC         1
+ #define HAS_PARAVIRTUALIZED_PAC   1
+ #define HAS_GIC_V3                1
+-#define HAS_ARM_FEAT_SSBS2        1
++#define HAS_ARM_FEAT_SSBS2        0
+ 
+ #define __ARM_PAN_AVAILABLE__     1
+ #define __ARM_16K_PG__            1
+--- a/osfmk/arm/commpage/commpage.c
++++ b/osfmk/arm/commpage/commpage.c
+@@ -575,7 +575,8 @@
+ {
+ 	uint64_t pfr1 = __builtin_arm_rsr64("ID_AA64PFR1_EL1");
+ 
+-	if ((pfr1 & ID_AA64PFR1_EL1_SSBS_MASK) >= ID_AA64PFR1_EL1_SSBS_EN) {
++	/* ID_AA64PFR1_EL1.SSBS==1 is FEAT_SSBS (PSTATE only); MRS/MSR SSBS requires >=2 (FEAT_SSBS2). */
++	if ((pfr1 & ID_AA64PFR1_EL1_SSBS_MASK) >= (2ull << ID_AA64PFR1_EL1_SSBS_OFFSET)) {
+ 		gARM_FEAT_SSBS = 1;
+ 	}
+ 

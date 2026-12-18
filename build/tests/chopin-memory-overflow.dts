@@ -1,0 +1,17 @@
+/dts-v1/;
+
+/* Negative fixture: the memory node declares a size that wraps the 64-bit
+ * address space.  The planner must refuse it rather than publish usable RAM
+ * whose end cannot be represented.  Test fixture only. */
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	model = "YukinoXNU chopin memory overflow fixture";
+	compatible = "mediatek,MT6893";
+
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0xffffffff 0xffffffff>;
+	};
+};

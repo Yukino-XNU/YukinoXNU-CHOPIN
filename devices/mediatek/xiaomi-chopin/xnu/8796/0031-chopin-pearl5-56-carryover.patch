@@ -1,0 +1,735 @@
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -276,6 +276,22 @@
+ static void gc_reset_vt100(void);
+ static void gc_scroll_down(int num, unsigned int top, unsigned int bottom);
+ static void gc_scroll_up(int num, unsigned int top, unsigned int bottom);
++
++static int yk_vc_wrapped = 0;
++
++static void
++yk_vc_advance_line(void)
++{
++	if (gc_y >= gc_scrreg_bottom - 1) {
++		yk_vc_wrapped = 1;
++		gc_y = gc_scrreg_top;
++	} else {
++		gc_y++;
++	}
++	if (yk_vc_wrapped) {
++		gc_clear_line(0, gc_y, 2);
++	}
++}
+ static void gc_set_tab_stop(unsigned int column, boolean_t enabled);
+ static void gc_show_cursor(unsigned int xx, unsigned int yy);
+ static void gc_update_color(int color, boolean_t fore);
+@@ -650,12 +666,7 @@
+ 		break;
+ 	case 'D':               /* Line feed		 */
+ 	case 'E':
+-		if (gc_y >= gc_scrreg_bottom - 1) {
+-			gc_scroll_up(1, gc_scrreg_top, gc_scrreg_bottom);
+-			gc_y = gc_scrreg_bottom - 1;
+-		} else {
+-			gc_y++;
+-		}
++		yk_vc_advance_line();
+ 		if (ch == 'E') {
+ 			gc_x = 0;
+ 		}
+@@ -905,12 +916,7 @@
+ 	case 0x0b:
+ 	case 0x0c:
+ 	case '\n':              /* Line feed		 */
+-		if (gc_y >= gc_scrreg_bottom - 1) {
+-			gc_scroll_up(1, gc_scrreg_top, gc_scrreg_bottom);
+-			gc_y = gc_scrreg_bottom - 1;
+-		} else {
+-			gc_y++;
+-		}
++		yk_vc_advance_line();
+ 		break;
+ 	case '\r':              /* Carriage return	 */
+ 		gc_x = 0;
+@@ -934,12 +940,7 @@
+ 		if (ch >= ' ') {
+ 			if (gc_hanging_cursor) {
+ 				gc_x = 0;
+-				if (gc_y >= gc_scrreg_bottom - 1) {
+-					gc_scroll_up(1, gc_scrreg_top, gc_scrreg_bottom);
+-					gc_y = gc_scrreg_bottom - 1;
+-				} else {
+-					gc_y++;
+-				}
++				yk_vc_advance_line();
+ 				gc_hanging_cursor = 0;
+ 			}
+ 			gc_paint_char(gc_x, gc_y, (ch >= 0x60 && ch <= 0x7f) ? ch + gc_charset[gc_charset_select]
+@@ -1120,7 +1121,7 @@
+ 	}
+ }
+ 
+-static void
++static void __unused
+ gc_scroll_up(int num, unsigned int top, unsigned int bottom)
+ {
+ 	if (!gc_buffer_size) {
+@@ -1403,6 +1404,14 @@
+ 		break;
+ 	}
+ 
++	/* YK_SKIP_FIRST_FULL_CLEAR */
++	if (which == 2 && scrreg_top == 0 && scrreg_bottom == vinfo.v_rows && vc_color_back == 0) {
++		static int yk_first_clear_skipped = 0;
++		if (!yk_first_clear_skipped) {
++			yk_first_clear_skipped = 1;
++			return;
++		}
++	}
+ 	for (row = p; row < endp; row += rowlongs) {
+ 		for (col = 0; col < rowline; col++) {
+ 			*(row + col) = vc_color_back;
+@@ -3347,3 +3356,4 @@
+ }
+ 
+ #endif /* defined(XNU_TARGET_OS_OSX) */
++
+--- a/osfmk/console/video_scroll.c
++++ b/osfmk/console/video_scroll.c
+@@ -32,7 +32,7 @@
+ void
+ video_scroll_up(void * start, void * end, void * dest)
+ {
+-	bcopy(start, dest, ((char *)end - (char *)start) << 2);
++	bcopy(start, dest, (size_t)((char *)end - (char *)start));
+ }
+ 
+ void
+@@ -40,5 +40,5 @@
+     void * end,                      /* LOW addr */
+     void * dest)                     /* HIGH addr */
+ {
+-	bcopy(end, dest, ((char *)start - (char *)end) << 2);
++	bcopy(end, dest, (size_t)((char *)start - (char *)end));
+ }
+--- a/osfmk/kern/exception.c
++++ b/osfmk/kern/exception.c
+@@ -833,57 +833,106 @@
+  * header (offset = pc - mh). Called from proc_prepareexit on the exiting
+  * (crashing) thread.
+  */
+-bool yukino_crash_log(const char *name, int pid, int sig, uint64_t code, uint64_t subcode, unsigned reason_namespace, uint64_t reason_code);
++bool yukino_crash_log_ex(const char *name, int pid, int exit_code, int sig, uint64_t code, uint64_t subcode, unsigned reason_namespace, uint64_t reason_code, const char *reason_desc, const char *by_str, int flags);
++bool yukino_crash_log(const char *name, int pid, int sig, uint64_t code, uint64_t subcode, unsigned reason_namespace, uint64_t reason_code, const char *reason_desc);
+ 
+ bool
+-yukino_crash_log(const char *name, int pid, int sig, uint64_t code, uint64_t subcode, unsigned reason_namespace, uint64_t reason_code)
+-{
+-	int enabled=0;static unsigned reports,ui_reports;
+-	if(!PE_parse_boot_argn("yukino-crash-log",&enabled,sizeof(enabled)) || enabled!=1)return false;
+-	int ui=!strcmp(name,"SpringBoard") || !strcmp(name,"backboardd");
+-	if(__atomic_fetch_add(ui ? &ui_reports:&reports,1,__ATOMIC_RELAXED)>=(ui ? 32U:16U))return false;
+-	thread_t thread = current_thread();
+-	task_t task = current_task();
+-	arm_saved_state_t *ss = find_user_regs(thread);
+-	uint64_t slide = 0, mh = task->mach_header_vm_address;
+-
+-	vm_shared_region_t sr = vm_shared_region_get(task);
+-	if (sr != NULL) {
+-		slide = sr->sr_slide;
+-		vm_shared_region_deallocate(sr);
+-	}
+-	printf("CRASH %s[%d] sig %d code 0x%llx sub 0x%llx slide 0x%llx mh 0x%llx\n",
+-	    name, pid, sig, code, subcode, slide, mh);
+-	int valid=ss != NULL && is_saved_state64(ss);
+-	if(ui){
+-		extern void yukino_ui_crash(const char *,int,int,uint64_t,uint64_t,uint64_t,uint64_t,
+-		    uint64_t,uint64_t,uint64_t,unsigned,uint64_t);
+-		yukino_ui_crash(name,pid,sig,code,subcode,slide,mh,valid ? get_saved_state_pc(ss):0,
+-		    valid ? get_saved_state_lr(ss):0,valid ? (uint64_t)saved_state64(ss)->far:0,reason_namespace,reason_code);
+-	}
++yukino_crash_log_ex(const char *name, int pid, int exit_code, int sig, uint64_t code, uint64_t subcode, unsigned reason_namespace, uint64_t reason_code, const char *reason_desc, const char *by_str, int flags)
++{
++	int enabled = 0; static unsigned reports;
++	bool is_fg = (flags & 2) != 0;
++	bool is_cur = (flags & 1) != 0;
++	if (!is_fg && (!PE_parse_boot_argn("yukino-crash-log", &enabled, sizeof(enabled)) || enabled != 1)) {
++		return false;
++	}
++	uint64_t slide = 0, mh = 0, pc = 0, lr = 0, far = 0, sp = 0, fp = 0;
++	uint64_t frames[10];
++	int nframes = 0;
++	int valid = 0;
++	char bt_str[62] = "";
++	if (is_cur) {
++		thread_t thread = current_thread();
++		task_t task = current_task();
++		arm_saved_state_t *ss = find_user_regs(thread);
++		mh = task->mach_header_vm_address;
++		uint64_t sr_base = 0, sr_size = 0;
++		vm_shared_region_t sr = vm_shared_region_get(task);
++		if (sr != NULL) {
++			slide = sr->sr_slide;
++			sr_base = sr->sr_base_address;
++			sr_size = sr->sr_size;
++			vm_shared_region_deallocate(sr);
++		}
++		valid = (ss != NULL && is_saved_state64(ss));
++		if (valid) {
++			pc = get_saved_state_pc(ss);
++			lr = get_saved_state_lr(ss);
++			sp = get_saved_state_sp(ss);
++			fp = get_saved_state_fp(ss);
++			far = (uint64_t)saved_state64(ss)->far;
++			uint64_t walk_fp = fp;
++			for (int i = 0; i < 10 && walk_fp != 0 && (walk_fp & 7) == 0; i++) {
++				uint64_t frame[2];
++				if (copyin((user_addr_t)walk_fp, frame, sizeof(frame)) != 0) {
++					break;
++				}
++				frames[nframes++] = frame[1];
++				if (frame[0] <= walk_fp) {
++					break;
++				}
++				walk_fp = frame[0];
++			}
++			int bn = 0;
++			for (int i = 0; i < nframes && i < 4 && bn < (int)sizeof(bt_str) - 16; i++) {
++				uint64_t ra = frames[i];
++				int w = 0;
++				if (ra == 0) {
++					continue;
++				}
++				if (sr_size && ra >= sr_base + slide && ra < sr_base + sr_size) {
++					w = snprintf(bt_str + bn, sizeof(bt_str) - (size_t)bn, "%s%llx", bn ? " " : "", ra - slide);
++				} else if (mh && ra >= mh && ra < mh + 0x04000000ULL) {
++					w = snprintf(bt_str + bn, sizeof(bt_str) - (size_t)bn, "%s+%llx", bn ? " " : "", ra - mh);
++				} else {
++					w = snprintf(bt_str + bn, sizeof(bt_str) - (size_t)bn, "%s=%llx", bn ? " " : "", ra);
++				}
++				if (w <= 0 || bn + w >= (int)sizeof(bt_str)) {
++					break;
++				}
++				bn += w;
++			}
++		}
++	} else {
++		strlcpy(bt_str, "EXT(non-cur)", sizeof(bt_str));
++	}
++	extern void yukino_ui_crash_ex(const char *,int,int,int,uint64_t,uint64_t,uint64_t,uint64_t,
++	    uint64_t,uint64_t,uint64_t,unsigned,uint64_t,const char *,const char *,const char *,int);
++	yukino_ui_crash_ex(name,pid,exit_code,sig,code,subcode,slide,mh,pc,lr,far,
++	    reason_namespace,reason_code,reason_desc,bt_str,by_str,flags);
++	if (__atomic_fetch_add(&reports, 1, __ATOMIC_RELAXED) >= 64U && !is_fg) {
++		return false;
++	}
++	printf("%s %s[%d] ex=%d sig %d code 0x%llx sub 0x%llx by=%s slide 0x%llx mh 0x%llx\n",
++	    is_fg ? "FGEXIT" : "CRASH", name, pid, exit_code, sig, code, subcode,
++	    by_str ? by_str : "-", slide, mh);
+ 	if (!valid) {
+ 		return true;
+ 	}
+-	uint64_t fp = get_saved_state_fp(ss);
+-	printf("CRASH %s pc 0x%llx lr 0x%llx sp 0x%llx fp 0x%llx far 0x%llx\n", name,
+-	    get_saved_state_pc(ss), get_saved_state_lr(ss), get_saved_state_sp(ss), fp,
+-	    (uint64_t)saved_state64(ss)->far);
+-
++	printf("%s %s pc 0x%llx lr 0x%llx sp 0x%llx fp 0x%llx far 0x%llx\n",
++	    is_fg ? "FGEXIT" : "CRASH", name, pc, lr, sp, fp, far);
+ 	char line[200];
+-	int n = snprintf(line, sizeof(line), "CRASH %s bt", name);
+-	for (int i = 0; i < 10 && fp != 0 && (fp & 7) == 0 && n < (int)sizeof(line) - 20; i++) {
+-		uint64_t frame[2];
+-		if (copyin((user_addr_t)fp, frame, sizeof(frame)) != 0) {
+-			break;
+-		}
+-		n += snprintf(line + n, sizeof(line) - n, " 0x%llx", frame[1]);
+-		if (frame[0] <= fp) {
+-			break;
+-		}
+-		fp = frame[0];
++	int n = snprintf(line, sizeof(line), "%s %s bt", is_fg ? "FGEXIT" : "CRASH", name);
++	for (int i = 0; i < nframes && n < (int)sizeof(line) - 20; i++) {
++		n += snprintf(line + n, sizeof(line) - n, " 0x%llx", frames[i]);
+ 	}
+ 	printf("%s\n", line);
+ 	return true;
++}
++
++bool
++yukino_crash_log(const char *name, int pid, int sig, uint64_t code, uint64_t subcode, unsigned reason_namespace, uint64_t reason_code, const char *reason_desc)
++{
++	return yukino_crash_log_ex(name, pid, 0, sig, code, subcode, reason_namespace, reason_code, reason_desc, NULL, 1);
+ }
+ #endif /* YUKINO_EXPERIMENTAL_CLANG */
+ 
+--- a/osfmk/kern/waitq.c
++++ b/osfmk/kern/waitq.c
+@@ -668,6 +668,13 @@
+ 	}
+ }
+ STARTUP(MACH_IPC, STARTUP_RANK_FIRST, waitq_bootstrap);
++
++void waitq_percpu_init_secondary(vm_offset_t pcpu_base, uint32_t cpu_id);
++void
++waitq_percpu_init_secondary(vm_offset_t pcpu_base, uint32_t cpu_id)
++{
++	*PERCPU_GET_WITH_BASE(pcpu_base, select_setid) = cpu_id;
++}
+ 
+ 
+ #pragma mark locking
+--- a/osfmk/arm/cpu_common.c
++++ b/osfmk/arm/cpu_common.c
+@@ -726,10 +726,15 @@
+ static void
+ cpu_data_startup_init(void)
+ {
+-	vm_size_t size = percpu_section_size() * (ml_get_cpu_count() - 1);
++	unsigned int steal_cpus = ml_get_cpu_count();
++	/* pearl5_43 bisection: clamp pmap_steal_memory in cpu_data_startup_init to 4-core (48 KiB). */
++	if (steal_cpus > 4) {
++		steal_cpus = 4;
++	}
++	vm_size_t size = percpu_section_size() * (steal_cpus - 1);
+ 
+ 	percpu_base.size = percpu_section_size();
+-	if (ml_get_cpu_count() == 1) {
++	if (steal_cpus == 1) {
+ 		percpu_base.start = VM_MAX_KERNEL_ADDRESS;
+ 		return;
+ 	}
+@@ -761,8 +766,26 @@
+ 	if (is_boot_cpu) {
+ 		cpu_data_ptr = PERCPU_GET_MASTER(cpu_data);
+ 	} else {
+-		base = os_atomic_add_orig(&percpu_base_cur,
+-		    percpu_section_size(), relaxed);
++		vm_address_t cur = os_atomic_load(&percpu_base_cur, relaxed);
++		while (cur <= percpu_base.end &&
++		    !os_atomic_cmpxchg(&percpu_base_cur, cur,
++		    cur + percpu_section_size(), relaxed)) {
++			cur = os_atomic_load(&percpu_base_cur, relaxed);
++		}
++		if (cur <= percpu_base.end) {
++			base = cur;
++		} else {
++			/* pearl5_44: keep early steal at 48 KiB and back extra CPUs via kmem_alloc. */
++			vm_offset_t raw = 0;
++			kern_return_t kr = kmem_alloc(kernel_map, &raw,
++			    percpu_section_size(),
++			    KMA_NOFAIL | KMA_PERMANENT | KMA_ZERO | KMA_KOBJECT,
++			    VM_KERN_MEMORY_CPU);
++			if (kr != KERN_SUCCESS || raw == 0) {
++				panic("cpu_data_alloc: kmem_alloc failed (%d)", kr);
++			}
++			base = (vm_address_t)raw - percpu_section_start();
++		}
+ 
+ 		cpu_data_ptr = PERCPU_GET_WITH_BASE(base, cpu_data);
+ 		cpu_stack_alloc(cpu_data_ptr);
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -1958,7 +1958,7 @@
+ 	}
+ 
+ #if defined(ARM_LARGE_MEMORY)
+-	unsigned long physmap_l1_entries = ((real_phys_size + ARM64_PHYSMAP_SLIDE_RANGE) >> ARM_TT_L1_SHIFT) + 1;
++	unsigned long physmap_l1_entries = ((real_phys_size + ARM64_PHYSMAP_SLIDE_RANGE + (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE)) >> ARM_TT_L1_SHIFT) + 1;
+ 	physmap_base = VM_MIN_KERNEL_ADDRESS - (physmap_l1_entries << ARM_TT_L1_SHIFT);
+ #else
+ 	physmap_base = phystokv(args->topOfKernelData);
+@@ -1985,7 +1985,7 @@
+ #if defined(ARM_LARGE_MEMORY)
+ 	/* For large memory systems with no PPL such as virtual machines */
+ 	static_memory_end = phystokv(args->topOfKernelData);
+-	physmap_end = physmap_base + real_phys_size;
++	physmap_end = physmap_base + real_phys_size + (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE);
+ #else
+ 	static_memory_end = physmap_base + mem_size + (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE); // worst possible case for block alignment
+ 	physmap_end = physmap_base + real_phys_size + (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE);
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1386,11 +1386,14 @@
+ 	this_cpu_datap->cpu_id = in_processor_info->cpu_id;
+ 
+ 	if (!is_boot_cpu) {
++		extern void waitq_percpu_init_secondary(vm_offset_t pcpu_base, uint32_t cpu_id);
+ 		this_cpu_datap->cpu_number = (unsigned short)(in_processor_info->log_id);
+ 
+ 		if (cpu_data_register(this_cpu_datap) != KERN_SUCCESS) {
+ 			goto processor_register_error;
+ 		}
++		waitq_percpu_init_secondary((vm_offset_t)this_cpu_datap - __PERCPU_ADDR(cpu_data),
++		    this_cpu_datap->cpu_number);
+ 		assert((this_cpu_datap->cpu_number & MACHDEP_TPIDR_CPUNUM_MASK) == this_cpu_datap->cpu_number);
+ 	}
+ 
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -353,6 +353,55 @@
+ extern void dtrace_postinit(void);
+ #endif
+ 
++int chopin_plist_rc = -99;
++static void chopin_mkdir(const char *parent_path, const char *name, vfs_context_t ctx)
++{
++	vnode_t p = NULLVP, c = NULLVP;
++	if (vnode_lookup(parent_path, 0, &p, ctx) != 0 || !p) return;
++	struct componentname cn;
++	memset(&cn, 0, sizeof(cn));
++	cn.cn_nameiop = CREATE; cn.cn_flags = ISLASTCN;
++	cn.cn_nameptr = cn.cn_pnbuf = __DECONST(char *, name);
++	cn.cn_namelen = (int)strlen(name); cn.cn_pnlen = cn.cn_namelen + 1;
++	struct vnode_attr va;
++	VATTR_INIT(&va); VATTR_SET(&va, va_type, VDIR); VATTR_SET(&va, va_mode, 0755); VATTR_SET(&va, va_uid, 501); VATTR_SET(&va, va_gid, 501);
++	if (VNOP_MKDIR(p, &c, &cn, &va, ctx) == 0 && c) vnode_put(c);
++	vnode_put(p);
++}
++
++static void chopin_write_desktop_plists(void)
++{
++	static const unsigned char p0[] = { 0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd4, 0x01, 0x02, 0x03, 0x04, 0x05, 0x05, 0x06, 0x07, 0x59, 0x53, 0x65, 0x74, 0x75, 0x70, 0x44, 0x6f, 0x6e, 0x65, 0x5f, 0x10, 0x15, 0x53, 0x65, 0x74, 0x75, 0x70, 0x46, 0x69, 0x6e, 0x69, 0x73, 0x68, 0x65, 0x64, 0x41, 0x6c, 0x6c, 0x53, 0x74, 0x65, 0x70, 0x73, 0x5c, 0x53, 0x65, 0x74, 0x75, 0x70, 0x56, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x5f, 0x10, 0x13, 0x64, 0x61, 0x65, 0x6d, 0x6f, 0x6e, 0x69, 0x7a, 0x65, 0x4e, 0x65, 0x65, 0x64, 0x73, 0x54, 0x6f, 0x52, 0x75, 0x6e, 0x09, 0x10, 0x0b, 0x08, 0x08, 0x11, 0x1b, 0x33, 0x40, 0x56, 0x57, 0x59, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5a };
++	static const unsigned char p1[] = { 0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd7, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x5f, 0x10, 0x1d, 0x53, 0x68, 0x6f, 0x75, 0x6c, 0x64, 0x52, 0x75, 0x6e, 0x44, 0x69, 0x61, 0x67, 0x6e, 0x6f, 0x73, 0x74, 0x69, 0x63, 0x73, 0x4d, 0x69, 0x6e, 0x69, 0x42, 0x75, 0x64, 0x64, 0x79, 0x5f, 0x10, 0x16, 0x53, 0x68, 0x6f, 0x75, 0x6c, 0x64, 0x52, 0x75, 0x6e, 0x48, 0x53, 0x41, 0x32, 0x4d, 0x69, 0x6e, 0x69, 0x42, 0x75, 0x64, 0x64, 0x79, 0x5f, 0x10, 0x1e, 0x53, 0x68, 0x6f, 0x75, 0x6c, 0x64, 0x52, 0x75, 0x6e, 0x4b, 0x65, 0x79, 0x63, 0x68, 0x61, 0x69, 0x6e, 0x53, 0x79, 0x6e, 0x63, 0x4d, 0x69, 0x6e, 0x69, 0x42, 0x75, 0x64, 0x64, 0x79, 0x5f, 0x10, 0x16, 0x53, 0x68, 0x6f, 0x75, 0x6c, 0x64, 0x52, 0x75, 0x6e, 0x4d, 0x65, 0x73, 0x61, 0x4d, 0x69, 0x6e, 0x69, 0x42, 0x75, 0x64, 0x64, 0x79, 0x5f, 0x10, 0x19, 0x53, 0x68, 0x6f, 0x75, 0x6c, 0x64, 0x52, 0x75, 0x6e, 0x50, 0x61, 0x79, 0x6d, 0x65, 0x6e, 0x74, 0x4d, 0x69, 0x6e, 0x69, 0x42, 0x75, 0x64, 0x64, 0x79, 0x5f, 0x10, 0x1a, 0x53, 0x68, 0x6f, 0x75, 0x6c, 0x64, 0x52, 0x75, 0x6e, 0x53, 0x74, 0x61, 0x6e, 0x64, 0x61, 0x72, 0x64, 0x4d, 0x69, 0x6e, 0x69, 0x42, 0x75, 0x64, 0x64, 0x79, 0x5f, 0x10, 0x11, 0x53, 0x69, 0x6c, 0x65, 0x6e, 0x74, 0x49, 0x43, 0x44, 0x50, 0x55, 0x70, 0x67, 0x72, 0x61, 0x64, 0x65, 0x08, 0x08, 0x17, 0x37, 0x50, 0x71, 0x8a, 0xa6, 0xc3, 0xd7, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xd8 };
++	static const unsigned char p2[] = { 0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd1, 0x01, 0x02, 0x5f, 0x10, 0x36, 0x4c, 0x6f, 0x63, 0x6b, 0x64, 0x6f, 0x77, 0x6e, 0x41, 0x63, 0x74, 0x69, 0x76, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x49, 0x6e, 0x64, 0x69, 0x63, 0x61, 0x74, 0x65, 0x73, 0x43, 0x6c, 0x6f, 0x75, 0x64, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x75, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x41, 0x76, 0x61, 0x69, 0x6c, 0x61, 0x62, 0x6c, 0x65, 0x08, 0x08, 0x0b, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x45 };
++	static const unsigned char p3[] = { 0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd1, 0x01, 0x02, 0x5f, 0x10, 0x1f, 0x4d, 0x43, 0x46, 0x6f, 0x72, 0x63, 0x65, 0x53, 0x68, 0x6f, 0x77, 0x43, 0x6c, 0x6f, 0x75, 0x64, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x75, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x55, 0x49, 0x08, 0x08, 0x0b, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2e };
++	static const struct { const char *path; const unsigned char *data; int len; } items[] = {
++		{ "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist", p0, (int)sizeof(p0) },
++		{ "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.notbackedup.plist", p1, (int)sizeof(p1) },
++		{ "/private/var/mobile/Library/Preferences/com.apple.managedconfiguration.notbackedup.plist", p2, (int)sizeof(p2) },
++		{ "/private/var/mobile/Library/Preferences/com.apple.springboard.plist", p3, (int)sizeof(p3) },
++	};
++	vfs_context_t ctx = vfs_context_kernel();
++	chopin_mkdir("/private/var", "mobile", ctx);
++	chopin_mkdir("/private/var/mobile", "Library", ctx);
++	chopin_mkdir("/private/var/mobile/Library", "Preferences", ctx);
++	int ok = 0, last_err = 0;
++	for (unsigned i = 0; i < sizeof(items) / sizeof(items[0]); ++i) {
++		vnode_t vp = NULLVP;
++		int e = vnode_open(items[i].path, FWRITE | O_CREAT | O_TRUNC, 0600, 0, &vp, ctx);
++		if (e == 0 && vp != NULLVP) {
++			struct vnode_attr va;
++			VATTR_INIT(&va); VATTR_SET(&va, va_uid, 501); VATTR_SET(&va, va_gid, 501); VATTR_SET(&va, va_mode, 0600);
++			(void)vnode_setattr(vp, &va, ctx);
++			int resid = 0;
++			e = vn_rdwr(UIO_WRITE, vp, (caddr_t)(uintptr_t)items[i].data, items[i].len, 0, UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), &resid, PROC_NULL);
++			(void)vnode_close(vp, FWRITE, ctx);
++			if (e == 0 && resid == 0) ++ok; else last_err = e ? e : -1;
++		} else { last_err = e; }
++	}
++	chopin_plist_rc = (ok == 4) ? 0 : (last_err ? last_err : -2);
++}
++
+ /*
+  * Initialization code.
+  * Called from cold start routine as
+@@ -699,8 +748,6 @@
+ 	yukino_hfs_register();
+ 	extern void yukino_storage_probe(void);
+ 	yukino_storage_probe();
+-	extern void yukino_sample_start(void);
+-	yukino_sample_start();
+ #endif
+ 
+ #if CONFIG_PROC_UUID_POLICY
+@@ -1081,6 +1128,7 @@
+ 	mac_cred_label_associate_user(proc_ucred(p));
+ #endif
+ 
++	chopin_write_desktop_plists();
+ 	vm_init_before_launchd();
+ 
+ #if CONFIG_XNUPOST
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1849,6 +1849,62 @@
+ 		proc_handle_critical_exit(p, rv);
+ 	}
+ 
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	{
++		extern bool yukino_is_fg_app(const char *comm);
++		extern bool yukino_sig_last(int pid, uint64_t uid, int *sig_out, int *spid_out, char *sender_out, size_t cap, uint32_t *ns_out, uint64_t *code_out);
++		extern bool yukino_crash_log_ex(const char *, int, int, int, uint64_t, uint64_t, unsigned, uint64_t, const char *, const char *, int);
++		proc_t cp = current_proc();
++		bool is_cur = (p == cp);
++		bool is_fg = yukino_is_fg_app(p->p_comm);
++		int wsig = WTERMSIG(rv);
++		int exit_code = WEXITSTATUS(rv);
++		bool cs_killed = (proc_getcsflags(p) & CS_KILLED) != 0;
++		bool has_reason = PROC_HAS_EXITREASON(p);
++		if (is_fg || (is_cur && ((wsig != 0 && wsig != SIGTERM) || cs_killed ||
++		    (has_reason && p->p_exit_reason->osr_namespace != OS_REASON_SIGNAL)))) {
++			char *desc = has_reason ? exit_reason_get_string_desc(p->p_exit_reason) : NULL;
++			char by_buf[96] = "";
++			int lsig = 0, spid = 0;
++			uint32_t lns = 0;
++			uint64_t lcode = 0;
++			char scomm[20] = "";
++			bool has_sig = yukino_sig_last(proc_getpid(p), proc_uniqueid(p),
++			    &lsig, &spid, scomm, sizeof(scomm), &lns, &lcode);
++			const char *kname = (!is_cur && cp && cp->p_comm[0]) ? cp->p_comm : (is_cur ? "self" : "kern");
++			int kpid = (!is_cur && cp) ? proc_getpid(cp) : proc_getpid(p);
++#if CONFIG_MEMORYSTATUS
++			uint32_t ms_state = p->p_memstat_state;
++#else
++			uint32_t ms_state = 0U;
++#endif
++			if (has_sig) {
++				snprintf(by_buf, sizeof(by_buf), "pp=%d k=%.10s[%d] snd=%.12s[%d](s%d %u/%llx)",
++				    (int)p->p_ppid, kname, kpid, scomm, spid, lsig, lns, lcode);
++			} else if (is_fg || !is_cur) {
++				snprintf(by_buf, sizeof(by_buf), "pp=%d k=%.12s[%d] snd=- cs=%d js=%x",
++				    (int)p->p_ppid, kname, kpid, cs_killed ? 1 : 0, (unsigned)ms_state);
++			}
++			uint64_t exc_code = is_cur ? (((uint64_t)ut->uu_exception << 32) | (uint32_t)ut->uu_code) : 0ULL;
++			uint64_t exc_sub = is_cur ? ut->uu_subcode : (uint64_t)ms_state;
++			int flags = (is_cur ? 1 : 0) | (is_fg ? 2 : 0);
++			bool logged = yukino_crash_log_ex(p->p_comm, proc_getpid(p), exit_code, wsig,
++			    exc_code, exc_sub,
++			    has_reason ? p->p_exit_reason->osr_namespace : 0,
++			    has_reason ? p->p_exit_reason->osr_code : 0,
++			    desc, by_buf[0] ? by_buf : NULL, flags);
++			/* abort_with_payload messages (_objc_fatal, os_crash_fmt, ...) */
++			if (logged && (has_reason || is_fg)) {
++				printf("%s %s reason ns %u code 0x%llx ex=%d s=%d by=[%s]: %s\n",
++				    is_fg ? "FGEXIT" : "CRASH", p->p_comm,
++				    has_reason ? p->p_exit_reason->osr_namespace : 0,
++				    has_reason ? p->p_exit_reason->osr_code : 0ULL,
++				    exit_code, wsig, by_buf, desc != NULL ? desc : "(none)");
++			}
++		}
++	}
++#endif
++
+ 	/*
+ 	 * Generate a corefile/crashlog if:
+ 	 *      The process doesn't have an exit reason that indicates no crash report should be created
+@@ -1884,22 +1940,6 @@
+ 		subcode = ut->uu_subcode;
+ 		etype = ut->uu_exception;
+ 
+-#if defined(YUKINO_EXPERIMENTAL_CLANG)
+-		if (p == current_proc()) {
+-			extern bool yukino_crash_log(const char *, int, int, uint64_t, uint64_t, unsigned, uint64_t);
+-			bool logged=yukino_crash_log(p->p_comm, proc_getpid(p), WTERMSIG(rv),
+-			    ((uint64_t)ut->uu_exception << 32) | (uint32_t)ut->uu_code, ut->uu_subcode,
+-			    PROC_HAS_EXITREASON(p) ? p->p_exit_reason->osr_namespace:0,
+-			    PROC_HAS_EXITREASON(p) ? p->p_exit_reason->osr_code:0);
+-			/* abort_with_payload messages (_objc_fatal, os_crash_fmt, ...) */
+-			if (logged && PROC_HAS_EXITREASON(p)) {
+-				char *desc = exit_reason_get_string_desc(p->p_exit_reason);
+-				printf("CRASH %s reason ns %u code 0x%llx: %s\n", p->p_comm,
+-				    p->p_exit_reason->osr_namespace, p->p_exit_reason->osr_code,
+-				    desc != NULL ? desc : "(none)");
+-			}
+-		}
+-#endif
+ 		/* Defualt to EXC_CRASH if the exception is not an EXC_RESOURCE or EXC_GUARD */
+ 		if (etype != EXC_RESOURCE || etype != EXC_GUARD) {
+ 			etype = EXC_CRASH;
+--- a/bsd/kern/kern_sig.c
++++ b/bsd/kern/kern_sig.c
+@@ -92,6 +92,157 @@
+ 
+ #include <sys/mount.h>
+ #include <sys/sysproto.h>
++#include <pexpert/pexpert.h>
++
++void yukino_wd_debug_status(uint32_t *ignored, uint32_t *fallback, char *last_name, size_t last_cap);
++
++static uint32_t yukino_wd_ignored;
++static uint32_t yukino_wd_fallback;
++static char yukino_wd_last[32];
++static struct {
++	volatile int pid;
++	volatile uint64_t uid;
++} yukino_wd_rescued[16];
++static uint32_t yukino_wd_slot;
++
++static int
++yukino_wd_bypass_enabled(void)
++{
++	int enabled = 0;
++	return PE_parse_boot_argn("yukino-ignore-watchdog", &enabled, sizeof(enabled)) && enabled == 1;
++}
++
++static void
++yukino_wd_record(int pid, uint64_t uid, const char *name)
++{
++	uint32_t idx = __atomic_fetch_add(&yukino_wd_slot, 1U, __ATOMIC_RELAXED) & 15U;
++	__atomic_store_n(&yukino_wd_rescued[idx].uid, uid, __ATOMIC_RELAXED);
++	__atomic_store_n(&yukino_wd_rescued[idx].pid, pid, __ATOMIC_RELEASE);
++	if (name && name[0]) {
++		strlcpy(yukino_wd_last, name, sizeof(yukino_wd_last));
++	}
++}
++
++static int
++yukino_wd_match(int pid, uint64_t uid)
++{
++	for (unsigned i = 0; i < 16U; ++i) {
++		if (__atomic_load_n(&yukino_wd_rescued[i].pid, __ATOMIC_ACQUIRE) == pid &&
++		    __atomic_load_n(&yukino_wd_rescued[i].uid, __ATOMIC_RELAXED) == uid) {
++			return 1;
++		}
++	}
++	return 0;
++}
++
++void
++yukino_wd_debug_status(uint32_t *ignored, uint32_t *fallback, char *last_name, size_t last_cap)
++{
++	if (ignored) {
++		*ignored = __atomic_load_n(&yukino_wd_ignored, __ATOMIC_RELAXED);
++	}
++	if (fallback) {
++		*fallback = __atomic_load_n(&yukino_wd_fallback, __ATOMIC_RELAXED);
++	}
++	if (last_name && last_cap) {
++		strlcpy(last_name, yukino_wd_last, last_cap);
++	}
++}
++
++bool yukino_is_fg_app(const char *comm);
++bool yukino_sig_last(int pid, uint64_t uid, int *sig_out, int *spid_out, char *sender_out, size_t cap, uint32_t *ns_out, uint64_t *code_out);
++
++bool
++yukino_is_fg_app(const char *comm)
++{
++	if (!comm || !comm[0]) {
++		return false;
++	}
++	static const char *const apps[] = {
++		"Preferences", "Settings", "MobileSlideShow", "AppStore", "MobileSafari",
++		"MobileNotes", "MobileMail", "MobileTimer", "MobileCal", "MobileSMS",
++		"MobilePhone", "Camera", "Files", "Music", "Weather", "Calculator",
++		"Maps", "Stocks", "Books", "Reminders", "Health", "Shortcuts",
++		"Compass", "Tips", "Measure", "VoiceMemos", "Magnifier", "Freeform",
++		"Journal", "Translate", "Watch", "Home", "News", "Podcasts", "TV",
++		"FindMy", "Wallet", "PassbookUIServi", "Contacts", "FaceTime",
++		"FeedbackAssista", "Setup"
++	};
++	for (unsigned i = 0; i < sizeof(apps) / sizeof(apps[0]); ++i) {
++		if (!strcmp(comm, apps[i])) {
++			return true;
++		}
++	}
++	return false;
++}
++
++static struct {
++	int pid;
++	int signum;
++	int sender_pid;
++	uint32_t ns;
++	uint64_t code;
++	char sender[17];
++	uint64_t seq;
++	volatile uint64_t uid;
++} yukino_sig_ring[32];
++static uint64_t yukino_sig_seq;
++
++static void
++yukino_sig_record(proc_t target, int signum, os_reason_t reason)
++{
++	if (target == PROC_NULL) {
++		return;
++	}
++	proc_t sender = current_proc();
++	/* Capture external signals, exit-reason signals, or any termination/stop signal */
++	if (sender == target && reason == NULL && signum != SIGKILL && signum != SIGTERM && signum != SIGABRT) {
++		return;
++	}
++	uint64_t seq = __atomic_add_fetch(&yukino_sig_seq, 1ULL, __ATOMIC_RELAXED);
++	uint32_t idx = (uint32_t)(seq & 31ULL);
++	__atomic_store_n(&yukino_sig_ring[idx].uid, 0ULL, __ATOMIC_RELEASE);
++	yukino_sig_ring[idx].pid = proc_getpid(target);
++	yukino_sig_ring[idx].signum = signum;
++	yukino_sig_ring[idx].sender_pid = sender ? proc_getpid(sender) : 0;
++	yukino_sig_ring[idx].ns = reason ? reason->osr_namespace : 0U;
++	yukino_sig_ring[idx].code = reason ? reason->osr_code : 0ULL;
++	yukino_sig_ring[idx].seq = seq;
++	if (sender && sender->p_comm[0]) {
++		strlcpy(yukino_sig_ring[idx].sender, sender->p_comm, sizeof(yukino_sig_ring[idx].sender));
++	} else {
++		strlcpy(yukino_sig_ring[idx].sender, "kern", sizeof(yukino_sig_ring[idx].sender));
++	}
++	__atomic_store_n(&yukino_sig_ring[idx].uid, proc_uniqueid(target), __ATOMIC_RELEASE);
++}
++
++bool
++yukino_sig_last(int pid, uint64_t uid, int *sig_out, int *spid_out, char *sender_out, size_t cap, uint32_t *ns_out, uint64_t *code_out)
++{
++	uint64_t best_seq = 0;
++	int best_idx = -1;
++	for (int i = 0; i < 32; ++i) {
++		if (__atomic_load_n(&yukino_sig_ring[i].uid, __ATOMIC_ACQUIRE) == uid &&
++		    yukino_sig_ring[i].pid == pid &&
++		    yukino_sig_ring[i].seq > best_seq) {
++			best_seq = yukino_sig_ring[i].seq;
++			best_idx = i;
++		}
++	}
++	if (best_idx < 0) {
++		return false;
++	}
++	if (sig_out) *sig_out = yukino_sig_ring[best_idx].signum;
++	if (spid_out) *spid_out = yukino_sig_ring[best_idx].sender_pid;
++	if (ns_out) *ns_out = yukino_sig_ring[best_idx].ns;
++	if (code_out) *code_out = yukino_sig_ring[best_idx].code;
++	if (sender_out && cap) strlcpy(sender_out, yukino_sig_ring[best_idx].sender, cap);
++	/* Re-check slot wasn't recycled mid-read */
++	if (__atomic_load_n(&yukino_sig_ring[best_idx].uid, __ATOMIC_ACQUIRE) != uid) {
++		return false;
++	}
++	return true;
++}
+ 
+ #include <security/audit/audit.h>
+ 
+@@ -1393,6 +1544,16 @@
+ 			proc_rele(p);
+ 			return EPERM;
+ 		}
++		if (uap->signum == SIGKILL && cp && !strcmp(cp->p_comm, "runningboardd") &&
++		    yukino_wd_bypass_enabled() && yukino_wd_match(uap->pid, proc_uniqueid(p))) {
++			uint32_t n = __atomic_add_fetch(&yukino_wd_fallback, 1U, __ATOMIC_RELAXED);
++			if (n <= 8U) {
++				printf("YukinoXNU: ignored fallback runningboardd SIGKILL on %s[%d]\n",
++				    p->p_comm, uap->pid);
++			}
++			proc_rele(p);
++			return 0;
++		}
+ 		if (uap->signum) {
+ 			psignal(p, uap->signum);
+ 		}
+@@ -1570,6 +1731,18 @@
+ 	if (!cansignal(cur_proc, cur_cred, target_proc, SIGKILL)) {
+ 		proc_rele(target_proc);
+ 		return EPERM;
++	}
++
++	if (reason_namespace == OS_REASON_SPRINGBOARD && reason_code == 0x8badf00dULL &&
++	    yukino_wd_bypass_enabled()) {
++		uint32_t n = __atomic_add_fetch(&yukino_wd_ignored, 1U, __ATOMIC_RELAXED);
++		yukino_wd_record(target_pid, proc_uniqueid(target_proc), target_proc->p_comm);
++		if (n <= 16U) {
++			printf("YukinoXNU: ignored 0x8badf00d watchdog on %s[%d] from %s\n",
++			    target_proc->p_comm, target_pid, cur_proc ? cur_proc->p_comm : "?");
++		}
++		proc_rele(target_proc);
++		return 0;
+ 	}
+ 
+ 	if (target_pid != proc_getpid(cur_proc)) {
+@@ -2103,6 +2276,8 @@
+ 		return;
+ 	}
+ 
++	yukino_sig_record(sig_proc, signum, signal_reason);
++
+ 	if ((flavor & (PSIG_VFORK | PSIG_THREAD)) == 0) {
+ 		proc_knote(sig_proc, NOTE_SIGNAL | signum);
+ 	}

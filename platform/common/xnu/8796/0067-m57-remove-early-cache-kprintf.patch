@@ -1,0 +1,27 @@
+--- a/osfmk/arm/cpuid.c	2026-11-27 08:22:02.418515843 +0800
++++ b/osfmk/arm/cpuid.c	2026-11-27 08:22:02.459490514 +0800
+@@ -393,7 +393,6 @@
+ 		extern void yukino_trace_stage(unsigned);
+ 		yukino_trace_stage(0x5A); /* M56: L2/L3 geometry done, before first kprintf */
+ #endif
+-		kprintf(" vm_cache_geometry_colors: %d\n", vm_cache_geometry_colors);
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+ 		extern void yukino_trace_stage(unsigned);
+ 		yukino_trace_stage(0x5B); /* M56: first kprintf returned */
+@@ -431,16 +430,6 @@
+ 	extern void yukino_trace_stage(unsigned);
+ 	yukino_trace_stage(0x58); /* M54: cache parsing done, before final kprintf */
+ #endif
+-	kprintf("%s() - %u bytes %s cache (I:%u D:%u (%s)), %u-way assoc, %u bytes/line\n",
+-	    __FUNCTION__,
+-	    cpuid_cache_info_p->c_dsize + cpuid_cache_info_p->c_isize,
+-	    ((cpuid_cache_info_p->c_type == CACHE_WRITE_BACK) ? "WB" :
+-	    (cpuid_cache_info_p->c_type == CACHE_WRITE_THROUGH ? "WT" : "Unknown")),
+-	    cpuid_cache_info_p->c_isize,
+-	    cpuid_cache_info_p->c_dsize,
+-	    (cpuid_cache_info_p->c_unified) ? "unified" : "separate",
+-	    cpuid_cache_info_p->c_assoc,
+-	    cpuid_cache_info_p->c_linesz);
+ }
+ 
+ cache_info_t   *

@@ -1,0 +1,11 @@
+--- a/makedefs/MakeInc.def	2026-11-27 10:18:30.763703244 +0800
++++ b/makedefs/MakeInc.def	2026-11-27 10:18:30.831709946 +0800
+@@ -59,7 +59,7 @@
+ MACHINE_FLAGS_ARM64_T8101 = -DARM64_BOARD_CONFIG_T8101			-mcpu=apple-a14
+ MACHINE_FLAGS_ARM64_T8103 = -DARM64_BOARD_CONFIG_T8103                  -mcpu=apple-a14
+ MACHINE_FLAGS_ARM64_T6000 = -DARM64_BOARD_CONFIG_T6000 		-mcpu=apple-a14
+-MACHINE_FLAGS_ARM64_VMAPPLE = -DARM64_BOARD_CONFIG_VMAPPLE              -march=armv8.5a
++MACHINE_FLAGS_ARM64_VMAPPLE = -DARM64_BOARD_CONFIG_VMAPPLE              -march=armv8.2a+lse -Xclang -target-feature -Xclang -rcpc-immo -Xclang -target-feature -Xclang -pauth
+ MACHINE_FLAGS_ARM64_BCM2837 = -DARM64_BOARD_CONFIG_BCM2837
+ 
+ 

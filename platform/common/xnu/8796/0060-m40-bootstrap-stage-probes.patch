@@ -1,0 +1,25 @@
+--- a/osfmk/arm/arm_init.c	2026-11-26 23:31:20.565839977 +0800
++++ b/osfmk/arm/arm_init.c	2026-11-26 23:31:20.613363320 +0800
+@@ -487,6 +487,9 @@
+ 	 * Initialize the timer callout world
+ 	 */
+ 	timer_call_init();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++	yukino_trace_stage(0x50); /* M40-A: timer_call_init returned */
++#endif
+ 
+ 	cpu_init();
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+--- a/osfmk/arm64/cpu.c	2026-11-26 23:31:20.567879750 +0800
++++ b/osfmk/arm64/cpu.c	2026-11-26 23:31:20.615978682 +0800
+@@ -702,6 +702,10 @@
+ 
+ 		/* ARM_SMP: Assuming identical cpu */
+ 		do_debugid();
++#if defined(YUKINO_EXPERIMENTAL_CLANG)
++		extern void yukino_trace_stage(unsigned);
++		yukino_trace_stage(0x51); /* M40-B: do_cacheid/do_debugid done */
++#endif
+ 
+ 		cpu_info_p = cpuid_info();
+ 
