@@ -15,6 +15,7 @@ CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）
 - 2.4GHz / 5GHz Wi-Fi 连接、上网与开机自动回连
 - MT6635 蓝牙协议栈、Skywalk 音频管道、AirPods 自动回连与蓝牙 A2DP 音频输出
 - 虚拟音频 HAL（`PearlAudio`）与 `BlueTool` XPC 适配层
+- Sandbox 容器路径查询（`__mac_syscall("Sandbox", 4, ...)`），修复 PlugInKit 系统扩展崩溃及屏幕使用时间小组件数据显示
 
 ## 待继续完善
 

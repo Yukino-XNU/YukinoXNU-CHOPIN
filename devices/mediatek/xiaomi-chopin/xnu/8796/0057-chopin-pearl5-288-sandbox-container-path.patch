@@ -1,0 +1,194 @@
+--- a/bsd/kern/yukino_amfi.c
++++ b/bsd/kern/yukino_amfi.c
+@@ -8,18 +8,22 @@
+  */
+ #if defined(YUKINO_EXPERIMENTAL_CLANG)
+ #include <kern/debug.h>
++#include <kern/kalloc.h>
+ #include <kern/startup.h>
++#include <kern/task.h>
+ #include <libkern/amfi/amfi.h>
+ #include <mach/kern_return.h>
+ #include <sys/codesign.h>
+ #include <pexpert/pexpert.h>
+ #include <sys/mount.h>
+ #include <sys/proc.h>
++#include <sys/proc_internal.h>
+ #include <sys/priv.h>
+ #include <sys/systm.h>
+ #include <sys/ubc_internal.h>
+ #include <sys/vnode.h>
+ #include <security/mac_policy.h>
++#include <vm/vm_map.h>
+ 
+ static bool
+ yukino_ios_enabled(void)
+@@ -302,9 +306,157 @@
+ 	return false;
+ }
+ 
++static bool
++yukino_is_container_path(const char *val, size_t len)
++{
++    static const char *const prefixes[] = {
++        "/private/var/mobile/Containers/",
++        "/var/mobile/Containers/",
++        "/private/var/containers/",
++        "/var/containers/",
++    };
++    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
++        size_t plen = strlen(prefixes[i]);
++        if (len > plen && strncmp(val, prefixes[i], plen) == 0) {
++            return true;
++        }
++    }
++    return false;
++}
++
++extern kern_return_t vm_map_read_user(vm_map_t map, vm_map_offset_t src_addr, void *dst_p, vm_size_t size);
++
++static int
++yukino_sandbox_container_path(struct proc *caller, user_addr_t argument)
++{
++    uint64_t args[5];
++    int err;
++    if (argument == (user_addr_t)0) {
++        return EINVAL;
++    }
++    err = copyin(argument, args, sizeof(args));
++    if (err != 0) {
++        return err;
++    }
++    pid_t target_pid = (pid_t)args[0];
++    user_addr_t out_buf = (user_addr_t)args[2];
++    size_t out_size = (size_t)args[3];
++    if (out_buf == (user_addr_t)0 || out_size < 2) {
++        return EINVAL;
++    }
++
++    struct proc *tp = NULL;
++    bool need_rele = false;
++    if (target_pid <= 0 || target_pid == proc_pid(caller)) {
++        tp = caller;
++    } else {
++        tp = proc_find(target_pid);
++        if (tp == NULL) {
++            return ESRCH;
++        }
++        need_rele = true;
++    }
++
++    user_addr_t ustack = tp->user_stack;
++    int argslen_i = tp->p_argslen;
++    if (ustack == (user_addr_t)0 || argslen_i <= 0 || argslen_i > 262144) {
++        if (need_rele) {
++            proc_rele(tp);
++        }
++        return ENOENT;
++    }
++    size_t argslen = (size_t)argslen_i;
++    char *kbuf = (char *)kalloc_data(argslen, Z_WAITOK);
++    if (kbuf == NULL) {
++        if (need_rele) {
++            proc_rele(tp);
++        }
++        return ENOMEM;
++    }
++
++    if (tp == caller) {
++        err = copyin(ustack - (user_addr_t)argslen, kbuf, argslen);
++    } else {
++        task_t task = proc_task(tp);
++        if (task == TASK_NULL) {
++            proc_rele(tp);
++            kfree_data(kbuf, argslen);
++            return ENOENT;
++        }
++        task_reference(task);
++        proc_rele(tp);
++        need_rele = false;
++        vm_map_t proc_map = get_task_map_reference(task);
++        task_deallocate(task);
++        if (proc_map == VM_MAP_NULL) {
++            kfree_data(kbuf, argslen);
++            return ENOENT;
++        }
++        kern_return_t kr = vm_map_read_user(
++            proc_map, (vm_map_offset_t)(ustack - (user_addr_t)argslen),
++            kbuf, (vm_size_t)argslen);
++        vm_map_deallocate(proc_map);
++        err = (kr == KERN_SUCCESS) ? 0 : EIO;
++    }
++    if (need_rele) {
++        proc_rele(tp);
++    }
++    if (err != 0) {
++        kfree_data(kbuf, argslen);
++        return ENOENT;
++    }
++
++    const char *found = NULL;
++    size_t found_len = 0;
++    size_t pos = 0;
++    while (pos < argslen) {
++        size_t slen = strnlen(kbuf + pos, argslen - pos);
++        if (slen > 18 && strncmp(kbuf + pos, "CFFIXED_USER_HOME=", 18) == 0) {
++            const char *v = kbuf + pos + 18;
++            size_t vlen = slen - 18;
++            if (yukino_is_container_path(v, vlen)) {
++                found = v;
++                found_len = vlen;
++                break;
++            }
++        } else if (found == NULL && slen > 5 && strncmp(kbuf + pos, "HOME=", 5) == 0) {
++            const char *v = kbuf + pos + 5;
++            size_t vlen = slen - 5;
++            if (yukino_is_container_path(v, vlen)) {
++                found = v;
++                found_len = vlen;
++            }
++        }
++        pos += slen + 1;
++    }
++
++    if (found == NULL || found_len == 0 || found_len >= 1000) {
++        kfree_data(kbuf, argslen);
++        return ENOENT;
++    }
++
++    char out_path[1024];
++    size_t out_len = 0;
++    if (found_len > 5 && strncmp(found, "/var/", 5) == 0) {
++        memcpy(out_path, "/private", 8);
++        memcpy(out_path + 8, found, found_len);
++        out_len = 8 + found_len;
++    } else {
++        memcpy(out_path, found, found_len);
++        out_len = found_len;
++    }
++    out_path[out_len] = '\0';
++    kfree_data(kbuf, argslen);
++
++    if (out_len + 1 > out_size) {
++        return ERANGE;
++    }
++    return copyout(out_path, out_buf, out_len + 1);
++}
++
+ /* Explicit unconfined iOS development policy, not a sandbox engine.
+  * Unconfined development mode: access checks allow; paths/extensions are absent. */
+-static int yukino_sandbox_call(struct proc *p __unused,int call,user_addr_t argument)
++static int yukino_sandbox_call(struct proc *p,int call,user_addr_t argument)
+ {
+     switch(call){
+     case 0:case 1:case 2:case 3:case 0x15:return 0;
+@@ -335,7 +487,8 @@
+         return copyout(&handle, (user_addr_t)args[2], sizeof(handle));
+     }
+     case 7:case 8:return 0;
+-    case 4:case 0x43:return ENOENT;
++    case 4:return yukino_sandbox_container_path(p, argument);
++    case 0x43:return ENOENT;
+     default:return 0;
+     }
+ }

@@ -15,6 +15,7 @@ YukinoXNU porting source tree for CHOPIN (Redmi Note 10 Pro 5G / POCO X3 GT, Med
 - 2.4GHz / 5GHz Wi-Fi connectivity, internet access, and auto-join on boot
 - MT6635 Bluetooth stack, Skywalk audio pipe, AirPods auto-reconnect, and Bluetooth A2DP audio output
 - Virtual Audio HAL (`PearlAudio`) and `BlueTool` XPC shim
+- Sandbox container path lookup (`__mac_syscall("Sandbox", 4, ...)`), fixing PlugInKit system extension crashes and Screen Time widget data display
 
 ## Work in Progress
 
