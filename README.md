@@ -21,6 +21,7 @@ CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）
 - KTZ8866 屏幕背光控制（I2C6 `0x11`，11-bit `0..2047`）：已通过 `AppleARMBacklight` 对接 iOS 控制中心亮度条实时调节与渐变，同时支持锁屏立即断背光及亮屏等待首帧有效画面翻页后再同步点亮背光，消除黑底背光抢亮
 - 自动锁屏与息屏变暗支持：通过 `CommCenter` 轻量 XPC 桩（`yukino_commcenter_stub.c`）补齐 `SpringBoard` 空闲锁屏状态链路，修复亮屏不自动变暗与不自动息屏问题
 - 功耗与温控优化：支持熄屏时 Mali-G77 MC9 GPU 自动休眠与亮屏/任务到达瞬时唤醒（Shader/Tiler/L2 断电、MFGPLL 停振、`VGPU` 降压至 `600 mV`），熄屏暂停高频 VSync/触控轮询并降低 USB/蓝牙空闲轮询开销；实现 MT6893 四档动态 CPU 调频调压与基于 `BQ28Z610` 电池温度的迟滞温控（熄屏 `728/520 MHz`、高温保护 `1248/988 MHz`、亮屏常规 `1404/1196 MHz`、触摸/重绘满血加速 `2200/1612 MHz`），采用三阶段安全升降压（`MT6315` `VPROC1/2` + `MT6359P` `VSRAM_PROC1/2`）显著降低机身发热并解除 `MT6360` 高温充电限流
+- `SpringBoard` 偏好持久化修复：`bsd_init.c` 开机初始化不再覆写已存在的非空 `com.apple.springboard.plist`，修复电池百分比等 `SpringBoard` 设置重启后丢失的问题
 
 ## 待继续完善
 

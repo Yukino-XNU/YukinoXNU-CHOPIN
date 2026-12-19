@@ -21,6 +21,7 @@ YukinoXNU porting source tree for CHOPIN (Redmi Note 10 Pro 5G / POCO X3 GT, Med
 - KTZ8866 LCD hardware backlight control (I2C6 `0x11`, 11-bit `0..2047`): wired `AppleARMBacklight` to the iOS Control Center brightness slider with smooth fading, plus synchronized lock/wake control that shuts off the backlight immediately on lock and defers wake-on until the first visible lock-screen frame flips
 - Auto-lock and idle dimming support: lightweight `CommCenter` XPC stub (`yukino_commcenter_stub.c`) restores the `SpringBoard` idle auto-lock state pipeline
 - Power management and thermal control: automatic Mali-G77 MC9 GPU sleep on screen-off with instant auto-wake on screen-on or GPU job submission (shader/tiler/L2 power-off, MFGPLL off, `VGPU` stepped down to `600 mV`), screen-off VSync/touch polling suspension with relaxed idle USB/Bluetooth polling, and 4-tier dynamic MT6893 CPU DVFS with `BQ28Z610` battery-temperature hysteresis (`728/520 MHz` sleep, `1248/988 MHz` thermal clamp, `1404/1196 MHz` screen-on idle, `2200/1612 MHz` touch/redraw boost) using three-phase safe voltage/PLL sequencing across `MT6315` (`VPROC1/2`) and `MT6359P` (`VSRAM_PROC1/2`), lowering SoC temperatures and clearing `MT6360` thermal charge throttling
+- `SpringBoard` preference persistence: `bsd_init.c` boot initialization preserves existing non-empty `com.apple.springboard.plist` instead of truncating and overwriting it on every boot, keeping settings such as Battery Percentage across reboots
 
 ## Work in Progress
 
