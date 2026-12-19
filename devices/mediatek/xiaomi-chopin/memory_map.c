@@ -2,8 +2,11 @@
 #include <lk/memory.h>
 
 int lk_chopin_emi_ranges(struct lk_memory_range out[2]);
+int lk_chopin_scp_range(struct lk_memory_range *out);
 static struct lk_memory_range ch_emi_ranges[2];
 static int ch_emi_valid;
+static struct lk_memory_range ch_scp_range;
+static int ch_scp_valid;
 
 /* Chopin memory planning, derived only from the live FDT.
  *
@@ -178,6 +181,14 @@ int lk_chopin_emi_ranges(struct lk_memory_range out[2])
     return 0;
 }
 
+int lk_chopin_scp_range(struct lk_memory_range *out)
+{
+    if (!out || !ch_scp_valid)
+        return -1;
+    *out = ch_scp_range;
+    return 0;
+}
+
 int lk_device_memory_discover(const struct lk_fdt *tree,
                               const struct lk_memory_range *extra, lk_u32 extra_count,
                               struct lk_memory_map *map)
@@ -185,6 +196,8 @@ int lk_device_memory_discover(const struct lk_fdt *tree,
     ch_emi_valid = 0;
     ch_emi_ranges[0] = (struct lk_memory_range){0};
     ch_emi_ranges[1] = (struct lk_memory_range){0};
+    ch_scp_valid = 0;
+    ch_scp_range = (struct lk_memory_range){0};
     if (!map) return -1;
     memset(map, 0, sizeof(*map));
     if (!tree || (extra_count && !extra)) return -1;
@@ -217,6 +230,13 @@ int lk_device_memory_discover(const struct lk_fdt *tree,
         ch_emi_ranges[0] = emi[0];
         ch_emi_ranges[1] = emi[1];
         ch_emi_valid = 1;
+    }
+    struct lk_memory_range scp = {0};
+    if (claim_emi_window(map, 0x500000ULL, 0x1000000ULL,
+                         0x81000000ULL, 0x90000000ULL,
+                         0x58000000ULL, 0x77000000ULL, &scp) == 0) {
+        ch_scp_range = scp;
+        ch_scp_valid = 1;
     }
     return 0;
 }

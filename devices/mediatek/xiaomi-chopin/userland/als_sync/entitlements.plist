@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.CoreBrightness.client</key>
+	<true/>
+	<key>com.apple.backboard.displaybrightness</key>
+	<true/>
+	<key>com.apple.private.corebrightness.client</key>
+	<true/>
+	<key>com.apple.private.hid.client.event-dispatch</key>
+	<true/>
+	<key>com.apple.private.hid.client.event-dispatch.internal</key>
+	<true/>
+	<key>com.apple.private.hid.manager.client</key>
+	<true/>
+	<key>com.apple.private.security.no-sandbox</key>
+	<true/>
+	<key>com.apple.security.exception.mach-lookup.global-name</key>
+	<array>
+		<string>com.apple.backboard.display.services</string>
+		<string>com.apple.backboard.hid.services</string>
+		<string>com.apple.backboardd</string>
+		<string>com.apple.backlightd</string>
+		<string>com.apple.iohideventsystem</string>
+	</array>
+	<key>platform-application</key>
+	<true/>
+</dict>
+</plist>

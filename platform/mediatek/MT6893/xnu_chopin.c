@@ -151,6 +151,14 @@ static int m23_describe(struct lk_adt_writer *w, const struct lk_xnu_environment
              lk_adt_u64_pair(w, "firmware", fw_begin, fw_end - fw_begin)) ||
             lk_adt_end(w)) return -1;
     }
+    struct lk_memory_range scp = {0};
+    if (lk_chopin_scp_range(&scp) == 0) {
+        lk_puts("YukinoXNU: scp dram="); lk_puthex(scp.base); lk_puts("/"); lk_puthex(scp.size); lk_puts("\n");
+        if (lk_adt_begin(w, "yukino-scp") ||
+            lk_adt_string(w, "compatible", "mediatek,mt6893-scp") ||
+            lk_adt_u64_pair(w, "reg", scp.base, scp.size) ||
+            lk_adt_end(w)) return -1;
+    }
     return 0;
 }
 int lk_m23_xnu_chopin_profile(struct lk_xnu_profile *p)

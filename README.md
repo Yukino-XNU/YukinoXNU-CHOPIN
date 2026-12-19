@@ -22,6 +22,7 @@ CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）
 - 自动锁屏与息屏变暗支持：通过 `CommCenter` 轻量 XPC 桩（`yukino_commcenter_stub.c`）补齐 `SpringBoard` 空闲锁屏状态链路，修复亮屏不自动变暗与不自动息屏问题
 - 功耗与温控优化：支持熄屏时 Mali-G77 MC9 GPU 自动休眠与亮屏/任务到达瞬时唤醒（Shader/Tiler/L2 断电、MFGPLL 停振、`VGPU` 降压至 `600 mV`），熄屏暂停高频 VSync/触控轮询并降低 USB/蓝牙空闲轮询开销；实现 MT6893 四档动态 CPU 调频调压与基于 `BQ28Z610` 电池温度的迟滞温控（熄屏 `728/520 MHz`、高温保护 `1248/988 MHz`、亮屏常规 `1404/1196 MHz`、触摸/重绘满血加速 `2200/1612 MHz`），采用三阶段安全升降压（`MT6315` `VPROC1/2` + `MT6359P` `VSRAM_PROC1/2`）显著降低机身发热并解除 `MT6360` 高温充电限流
 - `SpringBoard` 偏好持久化修复：`bsd_init.c` 开机初始化不再覆写已存在的非空 `com.apple.springboard.plist`，修复电池百分比等 `SpringBoard` 设置重启后丢失的问题
+- SCP 传感器中枢、抬起唤醒与硬件自动亮度（`chopin_scp_sensor.c` / `chopin_sensors.cpp` / `userland/als_sync/`）：接入 MT6893 SCP 协处理器（`BU27030` 环境光、加速度计与抬起检测），驱动 `AppleARMBacklight` 硬件自动亮度与手动锁存，并由用户态守护进程 `yukino-als-sync`（运行于 GUI 会话域）以 30–40 Hz 缓动步进同步至 `backboardd` 并推送 `UIBacklightLevelChangedNotification`，实现屏幕亮度与控制中心亮度条的平滑同步过渡及手动拖动自动让权
 
 ## 待继续完善
 

@@ -40,7 +40,7 @@ XNU_NATIVE_SUPPORTED := 1
 XNU_CPU_COUNT := 8
 XNU_PLATFORM_SOURCES := platform/mediatek/MT6893/yukino_display_chopin.c platform/mediatek/MT6893/yukino_platform_chopin_stub.c platform/mediatek/MT6893/ufs.c platform/mediatek/MT6893/xnu_storage.c platform/mediatek/MT6893/kernel_i2c.c platform/mediatek/MT6893/connsys_probe.c platform/mediatek/MT6893/mali_probe.c
 XNU_DEVICE_SOURCES := devices/mediatek/xiaomi-chopin/pearl_usb.c application/power/bq28z610.c application/power/mt6360.c application/power/kernel_battery.cpp devices/mediatek/xiaomi-chopin/xnu_power.c application/wifi/ios.c application/wifi/station_crypto.c application/wifi/kernel_network.cpp devices/mediatek/xiaomi-chopin/kernel_wifi_chopin.cpp application/xnu/kernel_mali.cpp \
-	application/xnu/yukino_mali_el0_blob.c devices/mediatek/xiaomi-chopin/xnu_bluetooth_bridge.c devices/mediatek/xiaomi-chopin/chopin_bluetooth_registry.cpp devices/mediatek/xiaomi-chopin/chopin_backlight.cpp
+	application/xnu/yukino_mali_el0_blob.c devices/mediatek/xiaomi-chopin/xnu_bluetooth_bridge.c devices/mediatek/xiaomi-chopin/chopin_bluetooth_registry.cpp devices/mediatek/xiaomi-chopin/chopin_backlight.cpp devices/mediatek/xiaomi-chopin/chopin_scp_sensor.c devices/mediatek/xiaomi-chopin/chopin_sensors.cpp
 XNU_SOURCE_MAP := platform/mediatek/MT6893/yukino_display_chopin.c=osfmk/arm64/yukino_display.c platform/mediatek/MT6893/yukino_platform_chopin_stub.c=libkern/yukino/platform_chopin_stub.c platform/mediatek/MT6893/ufs.c=libkern/yukino/platform_ufs.c platform/mediatek/MT6893/xnu_storage.c=libkern/yukino/platform_xnu_storage.c devices/mediatek/xiaomi-chopin/pearl_usb.c=bsd/dev/pearl_usb.c
 
 # Redmi Note 10 Pro 5G (chopin) 6.6-inch 2400x1080 panel pixel density.
