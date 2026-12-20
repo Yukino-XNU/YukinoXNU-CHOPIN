@@ -400,10 +400,13 @@ void yukino_buttons_diag(char *buf, size_t cap)
 
 static struct {
     lk_uptr gpio, iocfg_rt, iocfg_tm;
-    lk_u64 poll_time;
-    lk_u32 prev_mask;
-    unsigned ff_streak;
-    int ready;
+    lk_u64 poll_time, half_ticks;
+    lk_u32 prev_mask, fwlen;
+    unsigned ff_streak, err_streak, recover_cnt, hw_crc;
+    unsigned char *fw;
+    volatile int ready, recover_req;
+    volatile unsigned bad_reason;
+    volatile unsigned char bad_b0, bad_b1;
 } nvt;
 
 static struct lk_touch_diagnostics nvt_diag;
@@ -428,32 +431,27 @@ static int pin_in(unsigned pin)
 }
 static void pin_settle(void)
 {
-    (void)rd32(nvt.gpio + 0x200U + (PIN_CLK / 32U) * 0x10U);
-    (void)rd32(nvt.gpio + 0x200U + (PIN_CLK / 32U) * 0x10U);
+    lk_u64 ticks = nvt.half_ticks ? nvt.half_ticks : 5ULL, t0, t1;
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(t0));
+    do { __asm__ volatile("mrs %0, cntpct_el0" : "=r"(t1)); } while ((t1 - t0) < ticks);
 }
 
 static void nvt_spi_xfer(const unsigned char *tx, unsigned char *rx, unsigned length)
 {
-    pin_out(PIN_CLK, 0);
-    pin_out(PIN_CS, 0);
-    pin_settle();
+    int irq = (length <= 72U) ? ml_set_interrupts_enabled(0) : -1;
+    pin_out(PIN_CLK, 0); pin_out(PIN_CS, 0); pin_settle();
     for (unsigned at = 0; at < length; ++at) {
-        unsigned char out = tx ? tx[at] : 0xffU;
-        unsigned char in = 0;
+        unsigned char out = tx ? tx[at] : 0xffU, in = 0;
         for (int bit = 7; bit >= 0; --bit) {
-            pin_out(PIN_MOSI, (out >> bit) & 1);
-            pin_settle();
-            pin_out(PIN_CLK, 1);
-            pin_settle();
+            pin_out(PIN_MOSI, (out >> bit) & 1); pin_settle();
+            pin_out(PIN_CLK, 1); pin_settle();
             in = (unsigned char)((in << 1) | (pin_in(PIN_MISO) ? 1 : 0));
-            pin_out(PIN_CLK, 0);
-            pin_settle();
+            pin_out(PIN_CLK, 0); pin_settle();
         }
         if (rx) rx[at] = in;
     }
-    pin_out(PIN_CS, 1);
-    __asm__ volatile("dsb sy" ::: "memory");
-    pin_settle();
+    pin_out(PIN_CS, 1); __asm__ volatile("dsb sy" ::: "memory"); pin_settle();
+    if (irq >= 0) (void)ml_set_interrupts_enabled(irq);
 }
 
 static int nvt_write(const unsigned char *buf, lk_u32 len)
@@ -625,65 +623,108 @@ static int nvt_fw_download(const unsigned char *fw, lk_u32 fwlen, unsigned hw_cr
 }
 
 extern volatile int g_yukino_disp_rec_done;
+extern int yukino_display_is_off(void);
+
+static void nvt_gpio_init(void)
+{
+    for (unsigned p = 168U; p <= 171U; ++p) gpio_set_mode(p, 0U);
+    pin_out(PIN_CS, 1); pin_out(PIN_CLK, 0); pin_out(PIN_MOSI, 0);
+    pin_dir_out(PIN_CLK); pin_dir_out(PIN_CS); pin_dir_out(PIN_MOSI); pin_dir_in(PIN_MISO);
+    wr32(nvt.iocfg_rt + 0x34U, 1U << 8);
+    gpio_set_mode(CHOPIN_TOUCH_IRQ, 0U); pin_dir_in(CHOPIN_TOUCH_IRQ);
+    wr32(nvt.iocfg_tm + 0x54U, 1U << 11);
+}
+
+static int nvt_reload_fw(unsigned reason, unsigned b0, unsigned b1)
+{
+    if (!nvt.fw || nvt.fwlen < 0x30U) return -10;
+    __atomic_store_n(&nvt.ready, 0, __ATOMIC_RELEASE);
+    IOSleep(20U);
+    nvt_gpio_init();
+    unsigned char fw_st = 0; int rc = -99;
+    for (int tries = 0; tries < 3; ++tries) {
+        rc = nvt_fw_download(nvt.fw, nvt.fwlen, nvt.hw_crc, IOSleep, &fw_st);
+        if (rc == 0) break;
+        IOSleep(100U);
+    }
+    ++nvt.recover_cnt; nvt.err_streak = 0U; nvt.ff_streak = 0U;
+    __atomic_store_n(&nvt.recover_req, 0, __ATOMIC_RELEASE);
+    printf("YukinoXNU NVT: recover reason=%u b=%02x,%02x rc=%d st=0x%02x cnt=%u\n",
+           reason, b0, b1, rc, (unsigned)fw_st, nvt.recover_cnt);
+    int ok = (rc == 0);
+    __atomic_store_n(&nvt.ready, ok, __ATOMIC_RELEASE);
+    __atomic_store_n(&nvt_diag.ready, ok, __ATOMIC_RELAXED);
+    return rc;
+}
 
 static void nvt_fw_thread(void *param, int wait_result)
 {
-    (void)param;
-    (void)wait_result;
+    (void)param; (void)wait_result;
+    lk_u64 frq = 0;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+    nvt.half_ticks = (frq >= 10000000ULL) ? (frq / 2500000ULL) : 5ULL;
+
     IOSleep(18000U);
-    while (!__atomic_load_n(&g_yukino_disp_rec_done, __ATOMIC_ACQUIRE))
-        IOSleep(100U);
-
-    for (unsigned p = 168U; p <= 171U; ++p) gpio_set_mode(p, 0U);
-    pin_out(PIN_CS, 1);
-    pin_out(PIN_CLK, 0);
-    pin_out(PIN_MOSI, 0);
-    pin_dir_out(PIN_CLK);
-    pin_dir_out(PIN_CS);
-    pin_dir_out(PIN_MOSI);
-    pin_dir_in(PIN_MISO);
-    wr32(nvt.iocfg_rt + 0x34U, 1U << 8);
-
-    gpio_set_mode(CHOPIN_TOUCH_IRQ, 0U);
-    pin_dir_in(CHOPIN_TOUCH_IRQ);
-    wr32(nvt.iocfg_tm + 0x54U, 1U << 11);
+    while (!__atomic_load_n(&g_yukino_disp_rec_done, __ATOMIC_ACQUIRE)) IOSleep(100U);
+    nvt_gpio_init();
 
     unsigned char id[8] = {0}, fw_st = 0;
-    int rc_id = -1, rc_fw = -99, rd_sz = (int)chopin_fw_size;
+    int rc_id = -1, rc_fw = -99;
     if (!nvt_set_page(0x3F004U)) rc_id = nvt_read_cmd(0x04U, id, 7U);
 
     if (!rc_id && id[4] == 0x72U && id[5] == 0x66U && id[6] == 0x03U && chopin_fw_phys && chopin_fw_size >= 0x40ULL) {
         const volatile unsigned char *vrd = (const volatile unsigned char *)ml_io_map((unsigned long)chopin_fw_phys, (unsigned long)chopin_fw_size);
         unsigned char *rd_ram = vrd ? (unsigned char *)IOMalloc((size_t)chopin_fw_size) : NULL;
         if (vrd && rd_ram) {
-            for (lk_u64 i = 0; i < chopin_fw_size; ++i)
-                rd_ram[i] = vrd[i];
-
-            const unsigned char *fw = NULL;
-            lk_u32 fwlen = 0;
+            for (lk_u64 i = 0; i < chopin_fw_size; ++i) rd_ram[i] = vrd[i];
+            const unsigned char *fw = NULL; lk_u32 fwlen = 0;
             for (lk_u64 off = 0; off + 12ULL <= chopin_fw_size; ++off) {
                 if (memcmp(rd_ram + off, "NVTFW001", 8) == 0) {
                     fwlen = fw_le32(rd_ram + off + 8ULL);
-                    if (off + 12ULL + fwlen <= chopin_fw_size)
-                        fw = rd_ram + off + 12ULL;
+                    if (off + 12ULL + fwlen <= chopin_fw_size) fw = rd_ram + off + 12ULL;
                     break;
                 }
             }
             if (fw && fwlen >= 0x30U) {
                 unsigned hw_crc = (id[1] == 0x0CU || id[1] == 0x0DU || id[1] == 0x0EU || id[1] == 0x20U) ? 2U :
                                   ((id[1] == 0x0AU || id[1] == 0x0BU) ? 1U : 0U);
+                unsigned char *fw_keep = (unsigned char *)IOMalloc((size_t)fwlen);
+                if (fw_keep) { memcpy(fw_keep, fw, (size_t)fwlen); nvt.fw = fw_keep; nvt.fwlen = fwlen; nvt.hw_crc = hw_crc; }
                 rc_fw = nvt_fw_download(fw, fwlen, hw_crc, IOSleep, &fw_st);
             }
             IOFree(rd_ram, (size_t)chopin_fw_size);
         }
     }
 
-    (void)rd_sz; (void)fw_st;
+    printf("YukinoXNU NVT: boot fw rc=%d st=0x%02x keep=%u\n", rc_fw, (unsigned)fw_st, (unsigned)nvt.fwlen);
     yukino_ui_power(rc_fw == 0 ? "NVT ok" : "NVT err", chopin_pmic_ok ? "PWR ok" : "PWR err");
-
     int ok = (rc_fw == 0);
     __atomic_store_n(&nvt.ready, ok, __ATOMIC_RELEASE);
     __atomic_store_n(&nvt_diag.ready, ok, __ATOMIC_RELAXED);
+    if (!nvt.fw) return;
+
+    int prev_off = yukino_display_is_off();
+    unsigned idle_ticks = 0U;
+    for (;;) {
+        IOSleep(250U);
+        int off = yukino_display_is_off();
+        if (off) { prev_off = 1; idle_ticks = 0U; continue; }
+        int need_check = 0; unsigned reason = 0U;
+        if (prev_off) { prev_off = 0; IOSleep(60U); need_check = 1; reason = 4U; }
+        if (__atomic_load_n(&nvt.recover_req, __ATOMIC_ACQUIRE)) {
+            (void)nvt_reload_fw(nvt.bad_reason, nvt.bad_b0, nvt.bad_b1);
+            idle_ticks = 0U; continue;
+        }
+        if (!need_check && ++idle_ticks >= 20U && !nvt.prev_mask) { idle_ticks = 0U; need_check = 1; reason = 5U; }
+        if (need_check) {
+            __atomic_store_n(&nvt.ready, 0, __ATOMIC_RELEASE);
+            IOSleep(16U);
+            unsigned char st[6] = {0};
+            int r = (nvt_set_page(NVT_EVENT_BUF | 0x60U) == 0 && nvt_read_cmd(0x60U, st, 6U) == 0) ? 0 : -1;
+            if (r != 0 || st[1] < 0xA0U || st[1] > 0xAFU) (void)nvt_reload_fw(reason, st[1], st[2]);
+            else { (void)nvt_set_page(NVT_EVENT_BUF); __atomic_store_n(&nvt.ready, 1, __ATOMIC_RELEASE); }
+        }
+    }
 }
 
 
@@ -726,15 +767,28 @@ int yukino_touch_poll(struct lk_touch_frame *frame)
             if (b != 0xFDU && b != 0xFEU) wdt = 0U;
         }
     }
-    if (esd || wdt) return 0;
+    if (esd) return 0;
+    if (wdt) {
+        nvt.bad_reason = 2U; nvt.bad_b0 = pt[1]; nvt.bad_b1 = pt[2];
+        __atomic_store_n(&nvt.ready, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&nvt.recover_req, 1, __ATOMIC_RELEASE);
+        if (nvt.prev_mask) { memset(frame, 0, sizeof(*frame)); nvt.prev_mask = 0U; return 1; }
+        return 0;
+    }
     if (all_ff) {
         if (!nvt.prev_mask || ++nvt.ff_streak < 2U) return 0;
-        memset(frame, 0, sizeof(*frame));
-        nvt.prev_mask = 0U;
-        return 1;
+        memset(frame, 0, sizeof(*frame)); nvt.prev_mask = 0U; return 1;
     }
     nvt.ff_streak = 0U;
-    if (csum) return 0;
+    if (csum) {
+        if (++nvt.err_streak >= 16U) {
+            nvt.bad_reason = 3U; nvt.bad_b0 = pt[1]; nvt.bad_b1 = pt[2];
+            __atomic_store_n(&nvt.ready, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&nvt.recover_req, 1, __ATOMIC_RELEASE);
+        }
+        return 0;
+    }
+    nvt.err_streak = 0U;
 
     memset(frame, 0, sizeof(*frame));
     for (int i = 0; i < LK_TOUCH_CONTACTS; ++i) {
