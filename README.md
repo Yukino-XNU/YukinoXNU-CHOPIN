@@ -12,7 +12,7 @@ CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）
 - Mali-G77 MC9 GPU 驱动接入与用户态渲染桥接
 - MT6360 充电管理与电池状态上报
 - AKS 钥匙串持久化（重启保留 Wi-Fi 配置等凭据）
-- 2.4GHz / 5GHz Wi-Fi 连接、上网与开机自动回连
+- 2.4GHz / 5GHz Wi-Fi 与蓝牙并发共存、上网及开机自动回连（MT6635 蓝牙前置初始化 + WMT 校准 + Wi-Fi `CMD 0x70` 共存配置 + 屏蔽 Apple/Broadcom 私有 VSC）
 - MT6635 蓝牙协议栈、Skywalk 音频管道、AirPods 自动回连与蓝牙 A2DP 音频输出
 - 虚拟音频 HAL（`PearlAudio`）与 `BlueTool` XPC 适配层
 - Sandbox 容器路径查询（`__mac_syscall("Sandbox", 4, ...)`），修复 PlugInKit 系统扩展崩溃及屏幕使用时间小组件数据显示

@@ -209,7 +209,7 @@ static struct chopin_wifi_state {
     unsigned ready, enabled, scan_active, scan_ios, scan_received;
     unsigned scan_fallback, scan_measured, scan_2g, scan_5g;
     unsigned long long scan_ts;
-    unsigned ch_granted, sta_ch, tx_seq, eapol_step, tx_data, rx_data, retry_cnt;
+    unsigned ch_granted, sta_ch, tx_seq, eapol_step, tx_data, rx_data, retry_cnt, tx_2g_spe, tx_2g_rate;
     unsigned long long sta_ts, retry_ts;
     unsigned auth_pending, auth_flushed, auth_recovered;
     struct lk_wifi_station_status sta;
@@ -827,6 +827,30 @@ __attribute__((noinline)) static void soc3_rt_init(void)
         memcpy(fd->rt_mac, def_mac, 6U);
     }
 
+    /* 2a2. CMD_ID_SET_GET_WIFI_CFG (0x70, Set, 284B): coexBwcIsoCtrl 17 + coexBwcFixMode 0 0 + CoexFddSupport 1 */
+    {
+        static const struct { unsigned char type; const char *k; unsigned char kl; const char *v; unsigned char vl; } cfgs[3] = {
+            {1U, "coexBwcIsoCtrl", 14U, "17", 2U},
+            {1U, "coexBwcFixMode", 14U, "0 0", 3U},
+            {0U, "CoexFddSupport", 14U, "1", 1U},
+        };
+        int rcs[3];
+        for (unsigned ci = 0; ci < 3U; ++ci) {
+            unsigned char *cfg = rt_zero(284U);
+            put32(cfg + 0U, 1U);
+            put32(cfg + 4U, 0U);
+            cfg[8] = 1U;
+            put16(cfg + 10U, 68U);
+            cfg[12] = cfgs[ci].type;
+            cfg[13] = cfgs[ci].kl;
+            cfg[14] = cfgs[ci].vl;
+            memcpy(cfg + 16U, cfgs[ci].k, cfgs[ci].kl);
+            memcpy(cfg + 48U, cfgs[ci].v, cfgs[ci].vl);
+            rcs[ci] = rt_cmd(0x70U, 1U, cfg, 284U, 0U, NULL, 0U);
+        }
+        IOLog("YW:coex_cfg rc=%d,%d,%d afe08=%08x\n", rcs[0], rcs[1], rcs[2], rd32(fd->va[5] + 0x3008U));
+    }
+
     /* 2b. CMD_ID_SET_DOMAIN_INFO (0x0f, Set, 56B): US (0x5553), 2.4G ch 1..13 + 5G ch 36..48, 149..165 */
     static const unsigned char dom[56] = {
         [0] = 'S', [1] = 'U',
@@ -1406,7 +1430,23 @@ static void chopin_bt_worker(void *arg, wait_result_t wr)
                             : (opcode == 0x200DU && n >= 17 ? 16U : 0U);
                 if (at && at < (unsigned)n && pkt[at] != 0U) pkt[at] = 0U;
             }
-            chopin_bt_vsc_note(pkt, (unsigned)n);
+            /* Never forward Apple/Broadcom vendor-specific commands (OGF 0x3F, 0xFC00..0xFFFF)
+             * to MediaTek MT6635 BT firmware: opcode collisions corrupt MT6635 PTA/coex/RF state
+             * and break 2.4GHz Wi-Fi TX. Synthesize Command Complete locally. */
+            if (n >= 4 && pkt[0] == 1U && pkt[2] >= 0xFCU) {
+                unsigned prev_n = g_bt_vsc_n;
+                chopin_bt_vsc_note(pkt, (unsigned)n);
+                if (g_bt_vsc_n != prev_n)
+                    IOLog("BT_HCI: VSC_STUB opc=%04x len=%d p0=%02x\n", opcode, n, n >= 5 ? pkt[4] : 0U);
+                unsigned char rep[15];
+                memset(rep, 0, sizeof(rep));
+                rep[0] = 0x04U; rep[1] = 0x0EU; rep[2] = 12U; rep[3] = 0x01U;
+                rep[4] = pkt[1]; rep[5] = pkt[2]; rep[6] = 0x00U;
+                if (n >= 5) rep[7] = pkt[4];
+                ++g_fd.bt_rx_cnt;
+                chopin_bluetooth_bridge_rx(rep, sizeof(rep));
+                continue;
+            }
             if (btif_tx_bytes(btif, pkt, (unsigned)n) != 0) { g_fd.bt_err = 2; break; }
         }
         n = btif_rx_h4(btif, pkt, sizeof(pkt));
@@ -1522,27 +1562,27 @@ __attribute__((noinline)) static void chopin_bt_stage1_bringup(
         BT_STAT("stage=2a retry_rgu08 r114=%08x r08=%08x r874=%08x", last, r08, rd32(va[5] + 0x1874U));
         wr32(va[5] + 0x0008U, 0x42540080U | (r08 & 0x0000ff7fU));
         if (poll_reg(va[5] + 0x0114U, 0x03000000U, 0x03000000U, 1, 50000U, &last) != 0) {
-            BT_STAT("stage=2a err=pwr114 last=%08x r124=%08x", last, rd32(va[5] + 0x0124U));
+            rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U); BT_STAT("stage=2a err=pwr114 last=%08x r124=%08x", last, rd32(va[5] + 0x0124U));
             return;
         }
     }
     if (poll_reg(va[5] + 0x0124U, 0x01000000U, 0x01000000U, 1, 50000U, &last) != 0 ||
         poll_reg(va[5] + 0x0124U, 0x00000003U, 0x00000003U, 1, 50000U, &last) != 0) {
-        BT_STAT("stage=2b err=pwr124 last=%08x", last);
+        rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U); BT_STAT("stage=2b err=pwr124 last=%08x", last);
         return;
     }
     rmw32(va[5] + 0x1610U, 0x10U, 0U);
-    if (poll_reg(va[5] + 0x1610U, 0x80U, 0U, 1, 50000U, &last) != 0) { BT_STAT("stage=3a err=%08x", last); return; }
+    if (poll_reg(va[5] + 0x1610U, 0x80U, 0U, 1, 50000U, &last) != 0) { rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U); BT_STAT("stage=3a err=%08x", last); return; }
     rmw32(va[5] + 0x1610U, 0x01U, 0U);
-    if (poll_reg(va[5] + 0x1610U, 0x08U, 0U, 1, 50000U, &last) != 0) { BT_STAT("stage=3b err=%08x", last); return; }
+    if (poll_reg(va[5] + 0x1610U, 0x08U, 0U, 1, 50000U, &last) != 0) { rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U); BT_STAT("stage=3b err=%08x", last); return; }
     rmw32(va[5] + 0x1614U, 0x10U, 0U);
-    if (poll_reg(va[5] + 0x1614U, 0x80U, 0U, 1, 50000U, &last) != 0) { BT_STAT("stage=3c err=%08x", last); return; }
+    if (poll_reg(va[5] + 0x1614U, 0x80U, 0U, 1, 50000U, &last) != 0) { rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U); BT_STAT("stage=3c err=%08x", last); return; }
     rmw32(va[5] + 0x1614U, 0x01U, 0U);
-    if (poll_reg(va[5] + 0x1614U, 0x08U, 0U, 1, 50000U, &last) != 0) { BT_STAT("stage=3d err=%08x", last); return; }
+    if (poll_reg(va[5] + 0x1614U, 0x08U, 0U, 1, 50000U, &last) != 0) { rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U); BT_STAT("stage=3d err=%08x", last); return; }
 
     udelay_cnt(450U);
     if (poll_reg(bgf_sub + 0x0000U, ~0U, 0x8a00U, 1, 50000U, &last) != 0) {
-        BT_STAT("stage=4 err=bgf_ipid last=%08x", last);
+        rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U); BT_STAT("stage=4 err=bgf_ipid last=%08x", last);
         return;
     }
     BT_STAT("stage=4 bgf_up ipid=%08x hw=%08x fw=%08x ipv=%08x",
@@ -1555,10 +1595,16 @@ __attribute__((noinline)) static void chopin_bt_stage1_bringup(
     wr32(va[8] + 0x0128U, 0x00020002U);
     rmw32(va[8] + 0x01a8U, 1U, 0U);
     if (poll_reg(bgf_top + 0x016cU, ~0U, 0x1d1eU, 1, 500000U, &last) != 0) {
+        rmw32(va[5] + 0x3008U, 1U << 20, 0U);
+        rmw32(va[5] + 0x3008U, 1U << 21, 0U);
         BT_STAT("stage=5 err=mcu_idle last=%08x cr22c=%08x", last, rd32(va[8] + 0x022cU));
         return;
     }
-    BT_STAT("stage=5 mcu_idle=%08x", last);
+    /* Match stock conninfra consys_bus_clock_ctrl(OFF): release AFE/WBG force bits [21:20]
+     * so 2.4GHz Wi-Fi TX is not gated after BGF MCU comes up. */
+    rmw32(va[5] + 0x3008U, 1U << 20, 0U);
+    rmw32(va[5] + 0x3008U, 1U << 21, 0U);
+    BT_STAT("stage=5 mcu_idle=%08x afe08=%08x", last, rd32(va[5] + 0x3008U));
 
     wr32(va[0] + 0x0084U, 1U << 31);
     udelay_cnt(50U);
@@ -1597,6 +1643,20 @@ __attribute__((noinline)) static void chopin_bt_stage1_bringup(
         return;
     }
     BT_STAT("stage=7 wmt_func_on_ok");
+    {
+        static const unsigned char wmt_cal[9] = {1, 0x6f, 0xfc, 5, 1, 0x14, 1, 0, 3};
+        if (btif_tx_bytes(btif, wmt_cal, sizeof(wmt_cal)) == 0) {
+            int cgot = btif_rx_evt(btif, evt, sizeof(evt), 5000U);
+            BT_STAT("stage=7b cal_got=%d e=%02x %02x %02x %02x %02x %02x %02x %02x",
+                  cgot,
+                  cgot > 0 ? evt[0] : 0, cgot > 1 ? evt[1] : 0,
+                  cgot > 2 ? evt[2] : 0, cgot > 3 ? evt[3] : 0,
+                  cgot > 4 ? evt[4] : 0, cgot > 5 ? evt[5] : 0,
+                  cgot > 6 ? evt[6] : 0, cgot > 7 ? evt[7] : 0);
+        } else {
+            BT_STAT("stage=7b cal_tx_err");
+        }
+    }
 
     unsigned elen = 0;
     int rc = btif_hci_cmd(btif, 0x0c03U, NULL, 0U, evt, &elen);
@@ -1816,6 +1876,8 @@ int yukino_wifi_board_probe(struct lk_wifi_probe *out, const struct lk_wifi_bund
         goto fail;
     }
     stage = 7;
+    if (fw_va && emi0_va)
+        chopin_bt_stage1_bringup(va, emi0_va, emi[1], fw_va, fw_sz);
 
     if (fw_va && emi0_va) {
         static const unsigned hdr_off[2] = {0x27f0e0U, 0x27f0f0U};
@@ -1852,7 +1914,6 @@ int yukino_wifi_board_probe(struct lk_wifi_probe *out, const struct lk_wifi_bund
                     stage = 9;
                     fd->ready = 1U;
                     fd->enabled = 1U;
-                    chopin_bt_stage1_bringup(va, emi0_va, emi[1], fw_va, fw_sz);
                 }
             }
         }
@@ -1948,11 +2009,14 @@ __attribute__((noinline)) static int soc3_tx_mgmt(struct chopin_wifi_state *fd,
     unsigned q_idx = (ftype == 0U && (fsub == 0x0U || fsub == 0x2U || fsub == 0xbU)) ? 0x10U : 0U;
     t32[0] = (32U + len) | (16U << 16) | (2U << 23) | (q_idx << 25);
     t32[1] = 5U | (1U << 10) | (12U << 11) | (2U << 16) | (1U << 31);
-    t32[2] = fsub | (ftype << 4) | (32U << 16) | (1U << 31);
+    unsigned use_fr = 1U;
+    unsigned rate_code = (band == 2U) ? 0x4bU : 0x00U;
+    unsigned spe_idx = (band == 2U) ? 0U : 24U;
+    t32[2] = fsub | (ftype << 4) | (32U << 16) | (use_fr ? (1U << 31) : 0U);
     t32[3] = (7U << 11) | (1U << 28);
     t32[5] = pid | (1U << 9);
-    t32[6] = ((band == 2U) ? 0x4bU : 0U) << 16;
-    t32[7] = (fsub << 16) | (ftype << 20);
+    t32[6] = use_fr ? (rate_code << 16) : 0U;
+    t32[7] = (fsub << 16) | (ftype << 20) | (use_fr ? ((spe_idx & 0x1fU) << 11) : 0U);
     io_copy(tbuf + 32U, frame, len);
 
     {
@@ -1961,7 +2025,7 @@ __attribute__((noinline)) static int soc3_tx_mgmt(struct chopin_wifi_state *fd,
         IOLog("YW:txm t=%u p=%u ft=%u fs=%x l=%u q=%u id=%02x w=%u b=%u rt=%u rm=%u fr=%u %08x %08x %08x %08x %08x %08x %08x %08x\n",
               mono_ms(), fd->sta.phase, ftype, fsub, len,
               (dw0 >> 25) & 0x7fU, dw5 & 0xffU, dw1 & 0x3ffU, (dw1 >> 24) & 0x3fU,
-              (dw3 >> 11) & 0x1fU, (dw2 >> 16) & 0xffU, (dw2 >> 6) & 1U,
+              (dw3 >> 11) & 0x1fU, (dw2 >> 16) & 0xffU, (dw2 >> 31) & 1U,
               dw0, dw1, dw2, dw3, dw4, dw5, dw6, dw7);
     }
 
@@ -2042,7 +2106,7 @@ static int soc3_set_bss_info(struct chopin_wifi_state *fd, unsigned conn, unsign
     put16(b + 44U, op);
     put16(b + 46U, basic);
     b[48] = idle ? 0xffU : 0U;
-    put16(b + 50U, band == 2U ? 0x004bU : 0U);
+    put16(b + 50U, band == 2U ? 0x004bU : 0x0000U);
     b[52] = band == 2U ? 3U : 1U;
     b[53] = (!idle && fd->join.auth_upper) ? 7U : 0U;
     b[54] = (!idle && fd->join.auth_upper) ? (port_open ? 6U : 7U) : 1U;
@@ -2053,7 +2117,7 @@ static int soc3_set_bss_info(struct chopin_wifi_state *fd, unsigned conn, unsign
     b[70] = (unsigned char)ch;
     b[81] = 1U;
     b[87] = b[88] = b[93] = 1U;
-    b[90] = 0xffU;
+    b[90] = 4U;
     return rt_cmd(0x12U, 1U, b, 116U, 0U, NULL, 0U);
 }
 
@@ -2073,7 +2137,7 @@ static int soc3_update_sta(struct chopin_wifi_state *fd, unsigned state, unsigne
     b[20] = (unsigned char)state;
     b[21] = b[24] = 0xffU;
     b[54] = 5U; b[55] = 0xffU;
-    put16(b + 74U, band == 2U ? 0x004bU : 0U);
+    put16(b + 74U, band == 2U ? 0x004bU : 0x0000U);
     put16(b + 96U, 0xffffU);
     return rt_cmd(0x13U, 1U, b, 208U, 0U, NULL, 0U);
 }

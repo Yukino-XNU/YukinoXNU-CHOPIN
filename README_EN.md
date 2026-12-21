@@ -12,7 +12,7 @@ YukinoXNU porting source tree for CHOPIN (Redmi Note 10 Pro 5G / POCO X3 GT, Med
 - Mali-G77 MC9 GPU driver bring-up and userland rendering bridge
 - MT6360 charging management and battery telemetry
 - Persistent AKS keychain across reboots (retains Wi-Fi credentials, etc.)
-- 2.4GHz / 5GHz Wi-Fi connectivity, internet access, and auto-join on boot
+- Simultaneous 2.4GHz / 5GHz Wi-Fi and Bluetooth coexistence, internet access, and auto-join on boot (MT6635 BT pre-Wi-Fi bring-up, WMT calibration, Wi-Fi `CMD 0x70` coex configuration, and local Apple/Broadcom VSC stubbing)
 - MT6635 Bluetooth stack, Skywalk audio pipe, AirPods auto-reconnect, and Bluetooth A2DP audio output
 - Virtual Audio HAL (`PearlAudio`) and `BlueTool` XPC shim
 - Sandbox container path lookup (`__mac_syscall("Sandbox", 4, ...)`), fixing PlugInKit system extension crashes and Screen Time widget data display
