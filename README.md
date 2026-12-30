@@ -14,7 +14,7 @@ CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）
 - AKS 钥匙串持久化（重启保留 Wi-Fi 配置等凭据）
 - 2.4GHz / 5GHz Wi-Fi 与蓝牙并发共存、上网及开机自动回连（MT6635 蓝牙前置初始化 + WMT 校准 + Wi-Fi `CMD 0x70` 共存配置 + 屏蔽 Apple/Broadcom 私有 VSC）
 - MT6635 蓝牙协议栈、Skywalk 音频管道、AirPods 自动回连与蓝牙 A2DP 音频输出
-- 虚拟音频 HAL（`PearlAudio`）与 `BlueTool` XPC 适配层
+- 机身物理扬声器与麦克风硬件音频驱动、音频 HAL（`PearlAudio`）与 `BlueTool` XPC 适配层
 - Sandbox 容器路径查询（`__mac_syscall("Sandbox", 4, ...)`），修复 PlugInKit 系统扩展崩溃及屏幕使用时间小组件数据显示
 - Sandbox `Application Support` 目录删除保护（`mpo_vnode_check_unlink` / `mpo_vnode_check_rename_from`），拦截 `PosterBoard` 开机清理误删 `com.apple.remotemanagementd` 与 `videosubscriptionsd`，修复重启后「设置 → 屏幕使用时间」闪退
 - MT6359P PMIC 硬件 RTC 写回支持（`YukinoPlatformExpert::setGMTTimeOfDay` → `RTC_WRTGR`），NTP 对时后持久化硬件时钟，修复冷启动时间回退导致 `chronod` 负一屏小组件卡加载
@@ -23,11 +23,11 @@ CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）
 - 功耗与温控优化：支持熄屏时 Mali-G77 MC9 GPU 自动休眠与亮屏/任务到达瞬时唤醒（Shader/Tiler/L2 断电、MFGPLL 停振、`VGPU` 降压至 `600 mV`），熄屏暂停高频 VSync/触控轮询并降低 USB/蓝牙空闲轮询开销；实现 MT6893 四档动态 CPU 调频调压与基于 `BQ28Z610` 电池温度的迟滞温控（熄屏 `728/520 MHz`、高温保护 `1248/988 MHz`、亮屏常规 `1404/1196 MHz`、触摸/重绘满血加速 `2200/1612 MHz`），采用三阶段安全升降压（`MT6315` `VPROC1/2` + `MT6359P` `VSRAM_PROC1/2`）显著降低机身发热并解除 `MT6360` 高温充电限流
 - `SpringBoard` 偏好持久化修复：`bsd_init.c` 开机初始化不再覆写已存在的非空 `com.apple.springboard.plist`，修复电池百分比等 `SpringBoard` 设置重启后丢失的问题
 - SCP 传感器中枢、抬起唤醒与硬件自动亮度（`chopin_scp_sensor.c` / `chopin_sensors.cpp` / `userland/als_sync/`）：接入 MT6893 SCP 协处理器（`BU27030` 环境光、加速度计与抬起检测），驱动 `AppleARMBacklight` 硬件自动亮度与手动锁存，并由用户态守护进程 `yukino-als-sync`（运行于 GUI 会话域）以 30–40 Hz 缓动步进同步至 `backboardd` 并推送 `UIBacklightLevelChangedNotification`，实现屏幕亮度与控制中心亮度条的平滑同步过渡及手动拖动自动让权
+- iOS 16 局域网 `.ipa` 直装与 AppSync 工具链（`tools/ios16-ipa-installer/`）：内置端侧 HTTP `:18080` 拖拽直装服务、`installd` + `SpringBoard` 双侧 AppSync 放行、纯 C 递归 ad-hoc 重签与内嵌 Frameworks `/usr/lib/swift/` 自动软链，支持已砸壳 `.ipa` 直接安装至桌面并启动
 
 ## 待继续完善
 
 - GPU 渲染流畅度与帧时间优化
-- 机身物理扬声器与麦克风硬件音频驱动
 - USB 通信与外设驱动完善
 
 ## 目录
