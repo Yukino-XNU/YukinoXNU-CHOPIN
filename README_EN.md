@@ -4,6 +4,8 @@
 
 YukinoXNU porting source tree for CHOPIN (Redmi Note 10 Pro 5G / POCO X3 GT, MediaTek MT6893 / Dimensity 1100). This repository contains only source code, patches, and build scripts; it **does not** include stock partition backups, IMG/ELF/BIN artifacts, test archives, or device-private data.
 
+> **Project Status (Maintenance Paused)**: Because native App Store downloads on iOS 16 without SEP cannot currently be resolved, baseband (cellular) bring-up has not been pursued further and this project is now paused. Community contributors are welcome to fork or continue maintaining it!
+
 ## Current Status (Verified on Real Hardware)
 
 - LK boot, GIC / PSCI / WDT / Entropy / UFS storage, and HFS+ root filesystem mount

@@ -4,6 +4,8 @@
 
 CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）上的 YukinoXNU 移植开发源码。仓库只包含源码、补丁与构建脚本；**不包含**原厂分区备份、IMG/ELF/BIN、实验归档或设备私有信息。
 
+> **项目状态说明（暂停维护）**：由于目前暂时无法解决 iOS 16 无 SEP 环境下原生 App Store 商店下载的问题，因此暂未继续攻克基带（蜂窝网络）适配，本项目现已暂停维护。欢迎各位大佬 Fork 或提 PR 继续接力完善！
+
 ## 当前进展（真机已验证）
 
 - LK 引导、GIC / PSCI / WDT / Entropy / UFS 存储与 HFS+ 根文件系统挂载
