@@ -11,7 +11,8 @@ CHOPIN（Redmi Note 10 Pro 5G / POCO X3 GT，MediaTek MT6893 / Dimensity 1100）
 - LK 引导、GIC / PSCI / WDT / Entropy / UFS 存储与 HFS+ 根文件系统挂载
 - XNU 内核启动至 iOS SpringBoard 桌面
 - 显示输出与触控驱动（`lk_xnu_viewport` 满屏无裁切缩放与触控精确逆变换，支持 `yukino-ui-fit` 切换；Novatek `NT36672C` 触控固件常驻内存与运行时自愈，支持看门狗复位/连续坏校验/亮屏唤醒及周期性 `0x22D60` 状态检测自动重载固件，并采用基于 `cntpct_el0` 的 DVFS 无关 SPI 时序与短传输关中断保护）
-- Mali-G77 MC9 GPU 驱动接入与用户态渲染桥接
+- Mali-G77 MC9 GPU 驱动接入与用户态渲染桥接（常规交互约 **40–60 FPS**，部分重负载场景仍有进一步优化空间）
+- CarPlay 基础链路已打通（因暂缺可用的地图导航应用支持，尚未继续完整测试，部分细节仍有待完善）
 - MT6360 充电管理与电池状态上报
 - AKS 钥匙串持久化（重启保留 Wi-Fi 配置等凭据）
 - 2.4GHz / 5GHz Wi-Fi 与蓝牙并发共存、上网及开机自动回连（MT6635 蓝牙前置初始化 + WMT 校准 + Wi-Fi `CMD 0x70` 共存配置 + 屏蔽 Apple/Broadcom 私有 VSC）
