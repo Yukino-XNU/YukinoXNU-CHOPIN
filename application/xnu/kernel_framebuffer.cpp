@@ -549,7 +549,8 @@ AppleCLCD::start(IOService *provider)
 	setProperty(kIOUserClientClassKey, "IOMobileFramebufferUserClient");
 	setProperty("external", false);
 	setProperty("YukinoSoftwareVsync",kOSBooleanTrue);
-	setProperty("DisplayPipePlaneBaseAlignment", 64ULL, 32);
+	/* DisplayPipePlaneBaseAlignment omitted: VideoToolbox expects CFDictionary and defaults cleanly to 64 when absent */
+	setProperty("DefaultColorSpaceIsSRGB", kOSBooleanTrue);
 	registerService();
 	(void)chopin_backlight_start(this);
 	fBufPhys[0] = fPhys;

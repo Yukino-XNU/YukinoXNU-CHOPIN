@@ -1694,9 +1694,9 @@ void yukino_cpu_dvfs_tick(int display_off, int temp_decic) {
     int off = __atomic_load_n(&g_cpu_last_disp_off, __ATOMIC_ACQUIRE);
     int temp = __atomic_load_n(&g_cpu_last_temp, __ATOMIC_ACQUIRE);
     uint64_t now = cnt_now(), bu = __atomic_load_n(&g_cpu_boost_until, __ATOMIC_ACQUIRE);
-    if (temp >= 455) g_cpu_thermal_active = 1;
-    else if (temp <= 435) g_cpu_thermal_active = 0;
-    int target = off ? 0 : g_cpu_thermal_active ? 1 : (now < bu && temp < 445) ? 3 : 2;
+    if (temp >= 425) g_cpu_thermal_active = 1;
+    else if (temp <= 405) g_cpu_thermal_active = 0;
+    int target = off ? 0 : g_cpu_thermal_active ? 1 : (now < bu && temp < 415) ? 3 : 2;
     cpu_dvfs_apply_locked(target, temp);
     __atomic_store_n(&g_cpu_dvfs_lock, 0, __ATOMIC_RELEASE);
 }
