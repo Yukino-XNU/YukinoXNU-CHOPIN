@@ -1,0 +1,56 @@
+--- a/bsd/kern/yukino_amfi.c
++++ b/bsd/kern/yukino_amfi.c
+@@ -602,6 +602,43 @@
+ };
+ static mac_policy_handle_t yukino_sandbox_handle;
+ 
++static int
++yukino_amfi_policy_syscall(struct proc *p __unused, int call, user_addr_t argument)
++{
++	if (call != 90) {
++		return ENOPOLICY;
++	}
++	if (argument == (user_addr_t)0) {
++		return EINVAL;
++	}
++	struct {
++		uint64_t    input_flags;
++		user_addr_t output_flags_ptr;
++	} karg;
++	int err = copyin(argument, &karg, sizeof(karg));
++	if (err != 0) {
++		return err;
++	}
++	if (karg.output_flags_ptr == (user_addr_t)0) {
++		return EINVAL;
++	}
++	/* AMFI_DYLD_OUTPUT_ALLOW_AT_PATH (1<<0) | AMFI_DYLD_OUTPUT_ALLOW_FALLBACK_PATHS (1<<3) */
++	uint64_t out_flags = (1ULL << 0) | (1ULL << 3);
++	return copyout(&out_flags, karg.output_flags_ptr, sizeof(out_flags));
++}
++
++static const struct mac_policy_ops yukino_amfi_dyld_ops = {
++	.mpo_policy_syscall = yukino_amfi_policy_syscall,
++};
++
++static struct mac_policy_conf yukino_amfi_dyld_conf = {
++	.mpc_name = "AMFI",
++	.mpc_fullname = "YukinoXNU AMFI dyld policy",
++	.mpc_ops = &yukino_amfi_dyld_ops,
++};
++
++static mac_policy_handle_t yukino_amfi_dyld_handle;
++
+ static const struct mac_policy_ops yukino_amfi_mac_ops = {
+ 	.mpo_vnode_check_signature = yukino_amfi_vnode_check_signature,
+ };
+@@ -624,6 +661,9 @@
+ 	int error = mac_policy_register(&yukino_amfi_mac_conf, &yukino_amfi_mac_handle, NULL);
+ 	printf("YukinoXNU iOS: platform binary policy %s (%d)\n",
+ 	    error ? "NOT registered" : "registered", error);
++	int amfi_err = mac_policy_register(&yukino_amfi_dyld_conf, &yukino_amfi_dyld_handle, NULL);
++	printf("YukinoXNU iOS: AMFI dyld policy %s (%d)\n",
++	    amfi_err ? "NOT registered" : "registered", amfi_err);
+     int enabled=0;
+     if(PE_parse_boot_argn("yukino-sandbox-test",&enabled,sizeof(enabled)) && enabled==1){
+         error=mac_policy_register(&yukino_sandbox_conf,&yukino_sandbox_handle,NULL);

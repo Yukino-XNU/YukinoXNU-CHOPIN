@@ -1,0 +1,20 @@
+--- a/osfmk/kern/thread_policy.c
++++ b/osfmk/kern/thread_policy.c
+@@ -404,8 +404,15 @@
+ 		info = (thread_time_constraint_with_priority_policy_t)policy_info;
+ 
+ 
+-		if (info->constraint < info->computation ||
+-		    info->computation > max_rt_quantum ||
++		if (info->constraint < info->computation) {
++			result = KERN_INVALID_ARGUMENT;
++			break;
++		}
++		if (info->computation > max_rt_quantum &&
++		    info->computation <= (max_rt_quantum * 4)) {
++			info->computation = max_rt_quantum;
++		}
++		if (info->computation > max_rt_quantum ||
+ 		    info->computation < min_rt_quantum) {
+ 			result = KERN_INVALID_ARGUMENT;
+ 			break;
