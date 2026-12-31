@@ -68,6 +68,7 @@ class YukinoWiFiHardware : public IO80211Controller {
             IOLog("YukinoXNU: Chopin WiFi en0 attach rc=%d\n", netrc);
 
             unsigned ticks = 0;
+            unsigned burst_ticks = 0;
             while (OSCompareAndSwap(1, 1, &self->running)) {
                 unsigned enabled = 0;
                 if (yukino_wifi_network_request(&enabled)) {
@@ -96,20 +97,38 @@ class YukinoWiFiHardware : public IO80211Controller {
                         }
                     }
                 }
-                {
+                int poll_rc = 0;
+                for (unsigned round = 0; round < 16; ++round) {
                     unsigned char frame[LK_WIFI_STATION_FRAME];
                     unsigned bytes = 0;
-                    for (unsigned i = 0; i < 8 && yukino_wifi_network_transmit(frame, sizeof(frame), &bytes); ++i) {
-                        if (yukino_wifi_runtime_output(frame, bytes))
-                            break;
+                    unsigned tx_sent = 0;
+                    if (!yukino_wifi_runtime_tx_paused()) {
+                        for (unsigned i = 0; i < 32 && yukino_wifi_network_transmit(frame, sizeof(frame), &bytes); ++i) {
+                            if (yukino_wifi_runtime_output(frame, bytes))
+                                break;
+                            ++tx_sent;
+                        }
+                    } else {
+                        burst_ticks = 25;
+                    }
+                    poll_rc = yukino_wifi_runtime_poll(&s);
+                    if (tx_sent > 0 || poll_rc >= 2) {
+                        burst_ticks = 25;
+                    } else {
+                        break;
                     }
                 }
-                int active = yukino_wifi_runtime_poll(&s);
                 if (++ticks >= 250) {
                     ticks = 0;
                     self->setProperty("RuntimeEventsReceived", s.runtime_events, 32);
                 }
-                IOSleep(active ? 4 : 20);
+                if (poll_rc == 1 || burst_ticks > 0) {
+                    if (burst_ticks > 0)
+                        --burst_ticks;
+                    yukino_wifi_network_wait(1);
+                } else {
+                    yukino_wifi_network_wait(8);
+                }
             }
             yukino_wifi_network_stop();
             (void)yukino_wifi_board_stop();

@@ -156,15 +156,23 @@ __attribute__((noinline)) static void io_zero(volatile unsigned char *dst, unsig
 
 __attribute__((noinline)) static void io_copy(volatile unsigned char *dst, const volatile unsigned char *src, unsigned len)
 {
-    if (!(((unsigned long)dst | (unsigned long)src | (unsigned long)len) & 3UL)) {
+    if (!(((unsigned long)dst ^ (unsigned long)src) & 7UL)) {
+        while (len && ((unsigned long)src & 7UL)) { *dst++ = *src++; --len; }
+        volatile unsigned long long *d64 = (volatile unsigned long long *)(void *)dst;
+        const volatile unsigned long long *s64 = (const volatile unsigned long long *)(const void *)src;
+        unsigned n = len >> 3;
+        for (unsigned i = 0; i < n; ++i) d64[i] = s64[i];
+        dst += n << 3; src += n << 3; len &= 7U;
+    } else if (!(((unsigned long)dst ^ (unsigned long)src) & 3UL)) {
+        while (len && ((unsigned long)src & 3UL)) { *dst++ = *src++; --len; }
         volatile unsigned *d32 = (volatile unsigned *)(void *)dst;
         const volatile unsigned *s32 = (const volatile unsigned *)(const void *)src;
-        for (unsigned i = 0, n = len >> 2; i < n; ++i)
-            d32[i] = s32[i];
-        return;
+        unsigned n = len >> 2;
+        for (unsigned i = 0; i < n; ++i) d32[i] = s32[i];
+        dst += n << 2; src += n << 2; len &= 3U;
     }
-    for (unsigned i = 0; i < len; ++i)
-        dst[i] = src[i];
+    while (len--)
+        *dst++ = *src++;
 }
 
 __attribute__((noinline)) static int find_bundle_item(const volatile unsigned char *fw, unsigned long long fw_sz,
@@ -221,6 +229,16 @@ static struct chopin_wifi_state {
     unsigned last_rx_ms, last_tx_ms, last_bcn_ms, last_bcn_ch, bcn_cnt;
     unsigned run_ev_tot[4], run_ev_log[4];
     unsigned bss_absent_flag;
+    unsigned long long tx_busy[4];
+    unsigned short tx_ts_ms[256];
+    unsigned tx_busy_stall, txfd_freed, tx_full_ms, wdog_ms;
+    struct {
+        unsigned char ht, vht, he, he_op_ok, wmm, ampdu;
+        unsigned char ht_mcs0, ht_mcs1, ht_op1, vht_bw, vht_s1;
+        unsigned short ht_cap, vht_rx_mcs, vht_tx_mcs, he_rx_mcs, he_tx_mcs;
+        unsigned vht_cap;
+        unsigned char he_mac[6], he_phy[11], he_op[6];
+    } peer;
     char bt_stat[160];
     unsigned long btif_va;
     unsigned bt_live, bt_tx_cnt, bt_rx_cnt, bt_err;
@@ -229,7 +247,8 @@ static struct chopin_wifi_state {
 
 static unsigned char g_rt_buf[1600];
 static unsigned char g_tx_pkt[1664];
-static unsigned char g_rx_eth[1600];
+static unsigned char g_rx_eth_raw[1608] __attribute__((aligned(8)));
+static unsigned char *g_rx_eth = g_rx_eth_raw;
 static volatile unsigned g_wifi_run_ready;
 int yukino_wifi_is_run(void) { return __atomic_load_n(&g_wifi_run_ready, __ATOMIC_ACQUIRE) != 0U; }
 
@@ -242,10 +261,52 @@ __attribute__((noinline)) static void dyn_copy(const unsigned long *va, unsigned
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
+/* Keep 0x100000..0x1fffff untouched for pearl_usb.c yuk_gps EMI slice! */
+#define SOC3_RX0_CNT      256U
+#define SOC3_RX0_MASK     (SOC3_RX0_CNT - 1U)
+#define SOC3_RX0_BUF_OFF  0x200000U
+#define SOC3_RX1_CNT      256U
+#define SOC3_RX1_DESC_OFF 0x025000U
+#define SOC3_RX1_BUF_OFF  0x300000U
+#define SOC3_RX2_CNT      128U
+#define SOC3_RX2_DESC_OFF 0x026000U
+#define SOC3_RX2_BUF_OFF  0x500000U
+#define SOC3_RX3_CNT      16U
+#define SOC3_RX3_DESC_OFF 0x026800U
+#define SOC3_RX3_BUF_OFF  0x420000U
+#define SOC3_TX0_CNT      256U
+#define SOC3_TX0_MASK     (SOC3_TX0_CNT - 1U)
+#define SOC3_TX0_BUF_OFF  0x440000U
+#define SOC3_DMA_MAP_SZ   0x580000U
+
+static const unsigned soc3_rxex_cnt[3]  = { SOC3_RX1_CNT, SOC3_RX2_CNT, SOC3_RX3_CNT };
+static const unsigned soc3_rxex_desc[3] = { SOC3_RX1_DESC_OFF, SOC3_RX2_DESC_OFF, SOC3_RX3_DESC_OFF };
+static const unsigned soc3_rxex_buf[3]  = { SOC3_RX1_BUF_OFF, SOC3_RX2_BUF_OFF, SOC3_RX3_BUF_OFF };
+
+__attribute__((noinline, minsize)) static void soc3_init_wfdma0_rx_descs(struct chopin_wifi_state *fd)
+{
+    volatile unsigned *rxd0 = (volatile unsigned *)(void *)(fd->dma + 0x1000U);
+    for (unsigned i = 0; i < SOC3_RX0_CNT; ++i) {
+        rxd0[i * 4U] = fd->dma_pa + SOC3_RX0_BUF_OFF + i * 0x1000U;
+        rxd0[i * 4U + 1U] = 4096U << 16;
+        rxd0[i * 4U + 2U] = rxd0[i * 4U + 3U] = 0U;
+    }
+    for (unsigned q = 0; q < 3U; ++q) {
+        unsigned cnt = soc3_rxex_cnt[q];
+        volatile unsigned *rxd = (volatile unsigned *)(void *)(fd->dma + soc3_rxex_desc[q]);
+        for (unsigned i = 0; i < cnt; ++i) {
+            rxd[i * 4U] = fd->dma_pa + soc3_rxex_buf[q] + i * 0x1000U;
+            rxd[i * 4U + 1U] = 4096U << 16;
+            rxd[i * 4U + 2U] = rxd[i * 4U + 3U] = 0U;
+        }
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
 __attribute__((noinline)) static void wfdma_recycle_rx(struct chopin_wifi_state *fd, unsigned hit, unsigned ri)
 {
-    unsigned rdoff = 0x1000U * (hit + 1U), rboff = hit ? 0x40000U : 0x14000U;
-    unsigned mask = hit ? 63U : 15U;
+    unsigned rdoff = 0x1000U * (hit + 1U), rboff = hit ? 0x40000U : SOC3_RX0_BUF_OFF;
+    unsigned mask = hit ? 63U : SOC3_RX0_MASK;
     volatile unsigned *rdm = (volatile unsigned *)(void *)(fd->dma + rdoff + ri * 16U);
     rdm[0] = fd->dma_pa + rboff + ri * 0x1000U;
     rdm[1] = 4096U << 16;
@@ -258,8 +319,10 @@ __attribute__((noinline)) static void wfdma_recycle_rx(struct chopin_wifi_state 
 
 __attribute__((noinline)) static void wfdma_recycle_rx_ex(struct chopin_wifi_state *fd, unsigned q, unsigned cur)
 {
-    unsigned dbase = 0x3000U + (q - 1U) * 0x400U;
-    unsigned bbase = 0x34000U + (q - 1U) * 0x4000U;
+    unsigned idx = q - 1U;
+    unsigned dbase = soc3_rxex_desc[idx];
+    unsigned bbase = soc3_rxex_buf[idx];
+    unsigned mask = soc3_rxex_cnt[idx] - 1U;
     volatile unsigned *rdm = (volatile unsigned *)(void *)(fd->dma + dbase + cur * 16U);
     rdm[0] = fd->dma_pa + bbase + cur * 0x1000U;
     rdm[1] = 4096U << 16;
@@ -267,7 +330,7 @@ __attribute__((noinline)) static void wfdma_recycle_rx_ex(struct chopin_wifi_sta
     rdm[3] = 0U;
     __asm__ volatile("dsb sy" ::: "memory");
     wr32(fd->wf + 0x0508U + q * 0x10U, cur);
-    fd->rx_ex[q - 1U] = (cur + 1U) & 3U;
+    fd->rx_ex[idx] = (cur + 1U) & mask;
 }
 
 __attribute__((noinline)) static unsigned tx16_kick(unsigned char cid, unsigned char setq, unsigned pft,
@@ -308,7 +371,7 @@ __attribute__((noinline)) static int fwdl_cmd(unsigned char cid, const unsigned 
     unsigned hit;
     for (;;) {
         for (hit = 0U; hit < 2U; ++hit) {
-            if (rd32(wf + 0x050cU + (hit << 12)) != (fd->rxi[hit] & (hit ? 63U : 15U)))
+            if (rd32(wf + 0x050cU + (hit << 12)) != (fd->rxi[hit] & (hit ? 63U : SOC3_RX0_MASK)))
                 goto got_rx;
         }
         if ((cnt_now() - ts) >= dt)
@@ -317,8 +380,8 @@ __attribute__((noinline)) static int fwdl_cmd(unsigned char cid, const unsigned 
     }
 got_rx:
     __asm__ volatile("dsb sy" ::: "memory");
-    unsigned ri = fd->rxi[hit] & (hit ? 63U : 15U);
-    unsigned rdoff = 0x1000U * (hit + 1U), rboff = hit ? 0x40000U : 0x14000U;
+    unsigned ri = fd->rxi[hit] & (hit ? 63U : SOC3_RX0_MASK);
+    unsigned rdoff = 0x1000U * (hit + 1U), rboff = hit ? 0x40000U : SOC3_RX0_BUF_OFF;
     volatile unsigned *rdm = (volatile unsigned *)(void *)(dma + rdoff + ri * 16U);
     const volatile unsigned char *rb = dma + rboff + ri * 0x1000U;
     if (!(rdm[1] & 0x80000000U))
@@ -509,16 +572,10 @@ __attribute__((noinline)) static void handle_rx_80211(struct chopin_wifi_state *
         fd->scan_measured += measured;
         if (bss.channel <= 14U) fd->scan_2g++;
         else fd->scan_5g++;
-        if (bss.ssid_bytes && (!fd->rt_ssid[0] || fd->scan_received <= 4U)) {
-            char sn[24];
+        if (bss.ssid_bytes && !fd->rt_ssid[0]) {
             unsigned cp = bss.ssid_bytes < 20U ? bss.ssid_bytes : 20U;
-            for (unsigned k = 0; k < cp; ++k)
-                sn[k] = (bss.ssid[k] >= 0x20U && bss.ssid[k] < 0x7fU) ? (char)bss.ssid[k] : '?';
-            sn[cp] = 0;
-            if (!fd->rt_ssid[0])
-                memcpy(fd->rt_ssid, sn, cp + 1U);
-            if (fd->scan_received <= 4U)
-                IOLog("YukinoWIFI: ch=%u rssi=%d ssid=%s\n", bss.channel, bss.rssi, sn);
+            memcpy(fd->rt_ssid, bss.ssid, cp);
+            fd->rt_ssid[cp] = 0;
         }
         if (fd->scan_ios && bss.ssid_bytes)
             yukino_wifi_network_scan_bss(&bss);
@@ -537,7 +594,7 @@ __attribute__((noinline)) static int start_scan_v2(struct chopin_wifi_state *fd,
     g_rt_buf[2] = 0U;       /* passive scan (172 proven: 12-13 APs, 30-39 frames) */
     g_rt_buf[3] = 1U;       /* wildcard SSID */
     g_rt_buf[7] = 1U;       /* ucVersion = 1 */
-    unsigned dwell = (fd->sta.phase == LK_WIFI_STA_RUN) ? 50U : 115U;
+    unsigned dwell = (fd->sta.phase == LK_WIFI_STA_RUN) ? 30U : 115U;
     g_rt_buf[154] = (unsigned char)dwell;   /* u2ChannelDwellTime */
     g_rt_buf[156] = 0U;                     /* u2TimeoutValue = 0 */
     g_rt_buf[828] = (unsigned char)dwell;   /* u2ChannelMinDwellTime */
@@ -613,22 +670,93 @@ static void soc3_auth_done(struct chopin_wifi_state *fd, unsigned dw0, unsigned 
                        ((dw1 >> 8) & 0xffU) == 0U;
 }
 
+__attribute__((noinline)) static void soc3_consume_txfd(struct chopin_wifi_state *fd, const volatile unsigned char *rb)
+{
+    unsigned blen = le32_at(rb) & 0xffffU;
+    if (blen < 12U || blen > 4096U) return;
+    unsigned ver = rb[6] & 7U;
+    unsigned cnt = le16_at(rb + 2U) & ((ver == 3U) ? 0x3ffU : 0x7fU);
+    unsigned max_w = (ver == 0U) ? ((blen - 8U) >> 1) : ((blen - 8U) >> 2);
+    unsigned n = (ver == 3U) ? max_w : (cnt < max_w ? cnt : max_w);
+    for (unsigned i = 0U; i < n; ++i) {
+        unsigned id = 0U;
+        if (ver == 0U) {
+            id = le16_at(rb + 8U + i * 2U) & 0x7fffU;
+        } else {
+            unsigned w = le32_at(rb + 8U + i * 4U);
+            if (ver == 3U) {
+                if (w & 0x80000000U) continue;
+                id = (w >> 16) & 0x7ffU;
+            } else {
+                id = w & 0x7fffU;
+            }
+        }
+        if (id >= 1U && id <= SOC3_TX0_CNT) {
+            unsigned slot = id - 1U;
+            if (fd->tx_busy[slot >> 6] & (1ULL << (slot & 63U))) {
+                fd->tx_busy[slot >> 6] &= ~(1ULL << (slot & 63U));
+                fd->txfd_freed++;
+            }
+        }
+    }
+}
+
+__attribute__((noinline)) static void soc3_drain_txfd(struct chopin_wifi_state *fd)
+{
+    for (unsigned i = 0U; i < SOC3_RX2_CNT; ++i) {
+        unsigned cur = fd->rx_ex[1] & (SOC3_RX2_CNT - 1U);
+        if (rd32(fd->wf + 0x052cU) == cur) break;
+        __asm__ volatile("dsb sy" ::: "memory");
+        soc3_consume_txfd(fd, fd->dma + SOC3_RX2_BUF_OFF + cur * 0x1000U);
+        wfdma_recycle_rx_ex(fd, 2U, cur);
+    }
+}
+
+__attribute__((noinline, minsize)) static void soc3_rearm_wfdma0(struct chopin_wifi_state *fd)
+{
+    unsigned long wf = fd->wf;
+    wr32(wf + 0x0208U, rd32(wf + 0x0208U) & ~5U);
+    udelay_cnt(500U);
+    wr32(wf + 0x0280U, ~0U);
+    soc3_init_wfdma0_rx_descs(fd);
+    wr32(wf + 0x0500U, fd->dma_pa + 0x1000U);
+    wr32(wf + 0x0508U, SOC3_RX0_CNT - 1U);
+    wr32(wf + 0x0504U, SOC3_RX0_CNT);
+    for (unsigned q = 0; q < 3U; ++q) {
+        unsigned ro = 0x0510U + q * 0x10U;
+        unsigned cnt = soc3_rxex_cnt[q];
+        wr32(wf + ro, fd->dma_pa + soc3_rxex_desc[q]);
+        wr32(wf + ro + 8U, cnt - 1U);
+        wr32(wf + ro + 4U, cnt);
+    }
+    for (unsigned q = 0; q < 4U; ++q)
+        wr32(wf + 0x0680U + q * 4U, (q << 22) | 4U);
+    wr32(wf + 0x0298U, rd32(wf + 0x0298U) | 0xf0U);
+    wr32(wf + 0x0228U, 0xfU);
+    wr32(wf + 0x0208U, rd32(wf + 0x0208U) | 0x50209075U);
+    rmw32(fd->va[13] + 0x0120U, 0U, 2U);
+    fd->rxi[0] = 0U;
+    fd->rx_ex[0] = fd->rx_ex[1] = fd->rx_ex[2] = 0U;
+    memset(fd->tx_busy, 0, sizeof(fd->tx_busy));
+    fd->tx_full_ms = 0U;
+}
+
 __attribute__((noinline)) static unsigned drain_rx_rings(struct chopin_wifi_state *fd, unsigned budget)
 {
     unsigned work = 0;
     for (unsigned iter = 0; iter < budget; ++iter) {
         int got = 0;
         for (unsigned q = 0; q < 4U; ++q) {
-            unsigned cur = (q == 0U) ? (fd->rxi[0] & 15U) : (fd->rx_ex[q - 1U] & 3U);
+            unsigned cur = (q == 0U) ? (fd->rxi[0] & SOC3_RX0_MASK) : (fd->rx_ex[q - 1U] & (soc3_rxex_cnt[q - 1U] - 1U));
             if (rd32(fd->wf + 0x050cU + q * 0x10U) != cur) {
                 __asm__ volatile("dsb sy" ::: "memory");
-                unsigned bbase = (q == 0U) ? 0x14000U : (0x34000U + (q - 1U) * 0x4000U);
+                unsigned bbase = (q == 0U) ? SOC3_RX0_BUF_OFF : soc3_rxex_buf[q - 1U];
                 const volatile unsigned char *rb = fd->dma + bbase + cur * 0x1000U;
-                if (q == 2U && fd->tx_data <= 4U) {
-                    IOLog("YukinoWIFI: txfd %08x %08x %08x\n",
-                          le32_at(rb), le32_at(rb + 4U), le32_at(rb + 8U));
+                if (q == 2U) {
+                    soc3_consume_txfd(fd, rb);
+                } else {
+                    handle_rx_80211(fd, rb, q);
                 }
-                handle_rx_80211(fd, rb, q);
                 if (q == 0U)
                     wfdma_recycle_rx(fd, 0U, cur);
                 else
@@ -648,44 +776,12 @@ __attribute__((noinline)) static unsigned drain_rx_rings(struct chopin_wifi_stat
                 unsigned eid = rb[28];
                 fd->rt_ev1 = (fd->rt_ev1 << 8) | (eid & 0xffU);
                 if (fd->sta.phase == LK_WIFI_STA_CONFIG || fd->sta.phase == LK_WIFI_STA_AUTH || fd->sta.phase == LK_WIFI_STA_ASSOC) {
-                    if (eid != 0x07U) {
+                    if (eid == 0x0fU) {
                         unsigned rx_len = rxd0 & 0xffffU;
-                        if (rx_len > 0x1000U)
-                            rx_len = 0x1000U;
+                        if (rx_len > 0x1000U) rx_len = 0x1000U;
                         unsigned ev_len = (rx_len >= 28U) ? (le32_at(rb + 24U) & 0xffffU) : 0U;
-                        unsigned eff_len = rx_len;
-                        if (ev_len >= 12U && (24U + ev_len) < eff_len)
-                            eff_len = 24U + ev_len;
-                        unsigned w[8] = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U};
-                        unsigned nw = 0U;
-                        for (unsigned wi = 0U; wi < 8U; ++wi) {
-                            if (36U + wi * 4U + 4U <= eff_len) {
-                                w[wi] = le32_at(rb + 36U + wi * 4U);
-                                nw = wi + 1U;
-                            } else {
-                                break;
-                            }
-                        }
-                        unsigned tms = mono_ms();
-                        if (eid == 0x0fU && nw >= 8U) {
-                            if (ev_len >= 44U && ev_len <= rx_len - 24U)
-                                soc3_auth_done(fd, w[0], w[1]);
-                            IOLog("YW:txd t=%u p=%u rl=%u el=%u id=%02x s=%u sn=%04x w=%u c=%u f=%02x td=%u fl=%u us=%u %08x %08x %08x %08x %08x %08x %08x %08x\n",
-                                  tms, fd->sta.phase, rx_len, ev_len,
-                                  w[0] & 0xffU, (w[0] >> 8) & 0xffU, (w[0] >> 16) & 0xffffU,
-                                  w[1] & 0xffU, (w[1] >> 8) & 0xffU,
-                                  w[2] & 0xffU, (w[2] >> 8) & 0xffU,
-                                  (w[3] >> 16) & 0xffU, w[4],
-                                  w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
-                        } else if (eid == 0x10U && nw >= 4U) {
-                            IOLog("YW:chg t=%u p=%u rl=%u el=%u b=%u tk=%u ch=%u sc=%u gm=%u n=%u %08x %08x %08x %08x\n",
-                                  tms, fd->sta.phase, rx_len, ev_len,
-                                  w[0] & 0xffU, (w[0] >> 8) & 0xffU, (w[0] >> 24) & 0xffU,
-                                  w[1] & 0xffU, w[3], nw, w[0], w[1], w[2], w[3]);
-                        } else {
-                            IOLog("YW:ev t=%u p=%u e=%02x r=%08x rl=%u el=%u n=%u %08x %08x %08x %08x\n",
-                                  tms, fd->sta.phase, eid, rxd0, rx_len, ev_len, nw, w[0], w[1], w[2], w[3]);
-                        }
+                        if (rx_len >= 68U && ev_len >= 44U && ev_len <= rx_len - 24U)
+                            soc3_auth_done(fd, le32_at(rb + 36U), le32_at(rb + 40U));
                     }
                 } else if (fd->sta.phase == LK_WIFI_STA_RUN &&
                            (eid == 0x11U || eid == 0x13U || eid == 0x15U || eid == 0x18U)) {
@@ -731,9 +827,22 @@ __attribute__((noinline)) static unsigned drain_rx_rings(struct chopin_wifi_stat
                         fd->scan_active = 0U;
                         fd->scan_ios = 0U;
                         if (ios) {
-                            IOLog("YW:scan197 seq=%u ms=%u frames=%u b2=%u b5=%u fallback=%u measured=%u\n",
-                                  fd->scan_seq, ms, recv, fd->scan_2g, fd->scan_5g,
-                                  fd->scan_fallback, fd->scan_measured);
+                            if (recv == 0U && sp[4] >= 10U) {
+                                IOLog("YW:scn0 w0=%x r0=%u/%u/%u r2=%u/%u/%u t0=%u/%u dm=%x afe=%x ev=%x ph=%u\n",
+                                      rd32(fd->wf + 0x0208U), fd->rxi[0] & SOC3_RX0_MASK,
+                                      rd32(fd->wf + 0x0508U), rd32(fd->wf + 0x050cU),
+                                      fd->rx_ex[1] & (SOC3_RX2_CNT - 1U),
+                                      rd32(fd->wf + 0x0528U), rd32(fd->wf + 0x052cU),
+                                      fd->dtxi, rd32(fd->wf + 0x130cU),
+                                      rd32(fd->va[13] + 0x0120U), rd32(fd->va[5] + 0x3008U),
+                                      fd->rt_ev1, fd->sta.phase);
+                                soc3_rearm_wfdma0(fd);
+                                if (fd->sta.phase == LK_WIFI_STA_DOWN || fd->sta.phase == LK_WIFI_STA_FAILED) {
+                                    static const unsigned char c0a_r[68] = { 0x2fU };
+                                    (void)rt_cmd(0x05U, 1U, NULL, 8U, 0U, NULL, 0U);
+                                    (void)rt_cmd(0x0aU, 1U, c0a_r, 68U, 0U, NULL, 0U);
+                                }
+                            }
                             yukino_wifi_network_scan_complete(0, sp[4], recv);
                         }
                     }
@@ -767,25 +876,7 @@ __attribute__((noinline)) static void soc3_rt_init(void)
     /* 0. Re-arm WFDMA0 RX0..3 after WM FW boot (exact halWpdmaInitRxRing order after RST_DRX_PTR) */
     {
         unsigned long wf = fd->wf;
-        wr32(wf + 0x0208U, rd32(wf + 0x0208U) & ~5U);
-        udelay_cnt(500U);
-        wr32(wf + 0x0280U, ~0U);
-        wr32(wf + 0x0500U, fd->dma_pa + 0x1000U);
-        wr32(wf + 0x0508U, 15U);
-        wr32(wf + 0x0504U, 16U);
-        for (unsigned q = 0; q < 3U; ++q) {
-            unsigned ro = 0x0510U + q * 0x10U;
-            wr32(wf + ro, fd->dma_pa + 0x3000U + q * 0x400U);
-            wr32(wf + ro + 8U, 3U);
-            wr32(wf + ro + 4U, 4U);
-        }
-        for (unsigned q = 0; q < 4U; ++q)
-            wr32(wf + 0x0680U + q * 4U, (q << 22) | 4U);
-        wr32(wf + 0x0298U, rd32(wf + 0x0298U) | 0xf0U);
-        wr32(wf + 0x0228U, 0xfU);
-        wr32(wf + 0x0208U, rd32(wf + 0x0208U) | 0x50209075U);
-        fd->rxi[0] = 0U;
-        fd->rx_ex[0] = fd->rx_ex[1] = fd->rx_ex[2] = 0U;
+        soc3_rearm_wfdma0(fd);
 
         /* 0a. mt6885DmashdlInit (rMT6885DmashdlCfg @ 0x7c026000 = wf + 0x2000):
          * PLE pkt max=1, refill enabled for groups 0..2 (active-low bits 16..18),
@@ -834,7 +925,6 @@ __attribute__((noinline)) static void soc3_rt_init(void)
             {1U, "coexBwcFixMode", 14U, "0 0", 3U},
             {0U, "CoexFddSupport", 14U, "1", 1U},
         };
-        int rcs[3];
         for (unsigned ci = 0; ci < 3U; ++ci) {
             unsigned char *cfg = rt_zero(284U);
             put32(cfg + 0U, 1U);
@@ -846,9 +936,8 @@ __attribute__((noinline)) static void soc3_rt_init(void)
             cfg[14] = cfgs[ci].vl;
             memcpy(cfg + 16U, cfgs[ci].k, cfgs[ci].kl);
             memcpy(cfg + 48U, cfgs[ci].v, cfgs[ci].vl);
-            rcs[ci] = rt_cmd(0x70U, 1U, cfg, 284U, 0U, NULL, 0U);
+            (void)rt_cmd(0x70U, 1U, cfg, 284U, 0U, NULL, 0U);
         }
-        IOLog("YW:coex_cfg rc=%d,%d,%d afe08=%08x\n", rcs[0], rcs[1], rcs[2], rd32(fd->va[5] + 0x3008U));
     }
 
     /* 2b. CMD_ID_SET_DOMAIN_INFO (0x0f, Set, 56B): US (0x5553), 2.4G ch 1..13 + 5G ch 36..48, 149..165 */
@@ -876,7 +965,6 @@ __attribute__((noinline)) static void soc3_rt_init(void)
     (void)rt_cmd(0x0aU, 1U, c0a, 68U, 0U, NULL, 0U);
 
     /* 3. Boot verification scan (populates COM3 bcn/ss telemetry before en0 scans) */
-    IOLog("YW:scan-v198 dwell=115 phy=1 ch=26\n");
     fd->rt_sc = start_scan_v2(fd, 0U);
     if (fd->rt_sc == 0) {
         unsigned long long ts = cnt_now(), dt = us_to_ticks(3500000U);
@@ -943,42 +1031,33 @@ __attribute__((noinline)) static int soc3_wfdma_fwdl(const unsigned long *va, vo
         io_zero((volatile unsigned char *)(wf + zb[r]), (r < 2U ? 22U : 12U) * 16U);
 
     io_zero(dma, 0x4000U);
-    for (unsigned r = 0; r < 2U; ++r) {
-        volatile unsigned *rxd = (volatile unsigned *)(void *)(dma + 0x1000U * (r + 1U));
-        unsigned buf = dma_pa + (r ? 0x40000U : 0x14000U);
-        unsigned cnt = r ? 64U : 16U;
-        for (unsigned i = 0; i < cnt; ++i) {
-            rxd[i * 4U] = buf + i * 0x1000U;
-            rxd[i * 4U + 1U] = 4096U << 16;
+    {
+        volatile unsigned *rxd1 = (volatile unsigned *)(void *)(dma + 0x2000U);
+        for (unsigned i = 0; i < 64U; ++i) {
+            rxd1[i * 4U] = dma_pa + 0x40000U + i * 0x1000U;
+            rxd1[i * 4U + 1U] = 4096U << 16;
         }
     }
-    for (unsigned q = 0; q < 3U; ++q) {
-        volatile unsigned *rxd = (volatile unsigned *)(void *)(dma + 0x3000U + q * 0x400U);
-        unsigned buf = dma_pa + 0x34000U + q * 0x4000U;
-        for (unsigned i = 0; i < 4U; ++i) {
-            rxd[i * 4U] = buf + i * 0x1000U;
-            rxd[i * 4U + 1U] = 4096U << 16;
-        }
-    }
-    __asm__ volatile("dsb sy" ::: "memory");
+    soc3_init_wfdma0_rx_descs(fd);
 
     static unsigned short roff[3] = {0x1410U, 0x0500U, 0x1500U};
     for (unsigned r = 0; r < 3U; ++r) {
-        unsigned cnt = (r == 2U) ? 64U : 16U;
+        unsigned cnt = (r == 2U) ? 64U : ((r == 1U) ? SOC3_RX0_CNT : 16U);
         wr32(wf + roff[r], dma_pa + r * 0x1000U);
         wr32(wf + roff[r] + 4U, cnt);
         wr32(wf + roff[r] + 8U, r ? (cnt - 1U) : 0U);
     }
     for (unsigned q = 0; q < 3U; ++q) {
         unsigned ro = 0x0510U + q * 0x10U;
-        wr32(wf + ro, dma_pa + 0x3000U + q * 0x400U);
-        wr32(wf + ro + 4U, 4U);
-        wr32(wf + ro + 8U, 3U);
+        unsigned cnt = soc3_rxex_cnt[q];
+        wr32(wf + ro, dma_pa + soc3_rxex_desc[q]);
+        wr32(wf + ro + 4U, cnt);
+        wr32(wf + ro + 8U, cnt - 1U);
     }
 
-    io_zero(dma + 0x24000U, 256U);
+    io_zero(dma + 0x24000U, SOC3_TX0_CNT * 16U);
     wr32(wf + 0x1300U, dma_pa + 0x24000U);
-    wr32(wf + 0x1304U, 16U);
+    wr32(wf + 0x1304U, SOC3_TX0_CNT);
     wr32(wf + 0x1308U, 0U);
     fd->dtxi = 0U;
 
@@ -1481,30 +1560,11 @@ static void chopin_bt_worker(void *arg, wait_result_t wr)
                     }
                 }
             }
-            if (pkt[0] == 4U && n >= 3) {
+            if (pkt[0] == 4U && n >= 6) {
                 unsigned ev = pkt[1];
-                if (ev == 0x03U && n >= 13)
-                    IOLog("BT_HCI: CONN_CMPL st=%02x h=%04x bd=%02x:%02x:%02x:%02x:%02x:%02x tx=%u rx=%u\n",
-                          pkt[3], (unsigned)pkt[4] | ((unsigned)pkt[5] << 8),
-                          pkt[11], pkt[10], pkt[9], pkt[8], pkt[7], pkt[6], g_fd.bt_tx_cnt, g_fd.bt_rx_cnt);
-                else if (ev == 0x05U && n >= 7)
-                    IOLog("BT_HCI: DISC_CMPL st=%02x h=%04x rsn=%02x tx=%u rx=%u\n",
-                          pkt[3], (unsigned)pkt[4] | ((unsigned)pkt[5] << 8), pkt[6], g_fd.bt_tx_cnt, g_fd.bt_rx_cnt);
-                else if ((ev == 0x06U || ev == 0x08U) && n >= 6)
-                    IOLog("BT_HCI: EV%02x st=%02x h=%04x p=%02x\n",
-                          ev, pkt[3], (unsigned)pkt[4] | ((unsigned)pkt[5] << 8), n >= 7 ? pkt[6] : 0U);
-                else if (ev == 0x36U && n >= 10)
-                    IOLog("BT_HCI: SSP_CMPL st=%02x bd=%02x:%02x:%02x:%02x:%02x:%02x\n",
-                          pkt[3], pkt[9], pkt[8], pkt[7], pkt[6], pkt[5], pkt[4]);
-                else if (ev == 0x3EU && n >= 5 && (pkt[3] == 0x01U || pkt[3] == 0x0AU))
-                    IOLog("BT_HCI: LE_CONN sub=%02x st=%02x tx=%u rx=%u\n",
-                          pkt[3], pkt[4], g_fd.bt_tx_cnt, g_fd.bt_rx_cnt);
-                else if (ev == 0x0EU && n >= 7 && pkt[6] != 0U)
-                    IOLog("BT_HCI: CC_ERR opc=%04x st=%02x len=%d\n",
-                          (unsigned)pkt[4] | ((unsigned)pkt[5] << 8), pkt[6], n);
-                else if (ev == 0x0FU && n >= 7 && pkt[3] != 0U)
-                    IOLog("BT_HCI: CS_ERR opc=%04x st=%02x\n",
-                          (unsigned)pkt[5] | ((unsigned)pkt[6] << 8), pkt[3]);
+                if (ev == 0x03U || ev == 0x05U || ev == 0x36U || (ev == 0x0EU && n >= 7 && pkt[6]))
+                    IOLog("BT_HCI: ev=%02x st=%02x p=%02x%02x tx=%u rx=%u\n",
+                          ev, ev == 0x0EU ? pkt[6] : pkt[3], pkt[4], pkt[5], g_fd.bt_tx_cnt, g_fd.bt_rx_cnt);
             }
             chopin_bluetooth_bridge_rx(pkt, (unsigned)n);
         }
@@ -1519,7 +1579,7 @@ __attribute__((noinline)) static void chopin_bt_stage1_bringup(
     const unsigned long *va, volatile unsigned char *emi0_va, unsigned long long emi_sz,
     const volatile unsigned char *fw_va, unsigned long long fw_sz)
 {
-#define BT_STAT(fmt, ...) do { snprintf(g_fd.bt_stat, sizeof(g_fd.bt_stat), fmt, ##__VA_ARGS__); IOLog("CHOPIN_BT: " fmt "\n", ##__VA_ARGS__); } while (0)
+#define BT_STAT(fmt, ...) do { snprintf(g_fd.bt_stat, sizeof(g_fd.bt_stat), fmt, ##__VA_ARGS__); IOLog("CHOPIN_BT: %s\n", g_fd.bt_stat); } while (0)
     const volatile unsigned char *pack = NULL;
     unsigned pack_sz = 0;
     if (find_bundle_item(fw_va, fw_sz, 6U, &pack, &pack_sz) != 0 || pack_sz < 64U) {
@@ -1571,14 +1631,18 @@ __attribute__((noinline)) static void chopin_bt_stage1_bringup(
         rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U); BT_STAT("stage=2b err=pwr124 last=%08x", last);
         return;
     }
-    rmw32(va[5] + 0x1610U, 0x10U, 0U);
-    if (poll_reg(va[5] + 0x1610U, 0x80U, 0U, 1, 50000U, &last) != 0) { rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U); BT_STAT("stage=3a err=%08x", last); return; }
-    rmw32(va[5] + 0x1610U, 0x01U, 0U);
-    if (poll_reg(va[5] + 0x1610U, 0x08U, 0U, 1, 50000U, &last) != 0) { rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U); BT_STAT("stage=3b err=%08x", last); return; }
-    rmw32(va[5] + 0x1614U, 0x10U, 0U);
-    if (poll_reg(va[5] + 0x1614U, 0x80U, 0U, 1, 50000U, &last) != 0) { rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U); BT_STAT("stage=3c err=%08x", last); return; }
-    rmw32(va[5] + 0x1614U, 0x01U, 0U);
-    if (poll_reg(va[5] + 0x1614U, 0x08U, 0U, 1, 50000U, &last) != 0) { rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U); BT_STAT("stage=3d err=%08x", last); return; }
+    static const struct { unsigned short off; unsigned char clr, wait; } slp3[4] = {
+        {0x1610U, 0x10U, 0x80U}, {0x1610U, 0x01U, 0x08U},
+        {0x1614U, 0x10U, 0x80U}, {0x1614U, 0x01U, 0x08U},
+    };
+    for (unsigned si = 0; si < 4U; ++si) {
+        rmw32(va[5] + slp3[si].off, slp3[si].clr, 0U);
+        if (poll_reg(va[5] + slp3[si].off, slp3[si].wait, 0U, 1, 50000U, &last) != 0) {
+            rmw32(va[5] + 0x3008U, (1U << 20) | (1U << 21), 0U);
+            BT_STAT("stage=3%c err=%08x", 'a' + (int)si, last);
+            return;
+        }
+    }
 
     udelay_cnt(450U);
     if (poll_reg(bgf_sub + 0x0000U, ~0U, 0x8a00U, 1, 50000U, &last) != 0) {
@@ -1833,8 +1897,8 @@ int yukino_wifi_board_probe(struct lk_wifi_probe *out, const struct lk_wifi_bund
         fw_va = (const volatile unsigned char *)ml_io_map_unmappable((unsigned long)fw_pa, (unsigned long)fw_sz, 0x7U);
     if (emi[0] && emi[1] >= 0x300000ULL)
         emi0_va = (volatile unsigned char *)ml_io_map_unmappable((unsigned long)emi[0], (unsigned long)emi[1], 0x7U);
-    if (emi[2] && emi[3] >= 0x80000ULL)
-        dma_va = (volatile unsigned char *)ml_io_map_unmappable((unsigned long)emi[2], 0x80000U, 0x7U);
+    if (emi[2] && emi[3] >= (unsigned long long)SOC3_DMA_MAP_SZ)
+        dma_va = (volatile unsigned char *)ml_io_map_unmappable((unsigned long)emi[2], SOC3_DMA_MAP_SZ, 0x7U);
 
     for (unsigned k = 0; k < 2U; ++k) {
         if (emi[k * 2U])
@@ -2019,16 +2083,6 @@ __attribute__((noinline)) static int soc3_tx_mgmt(struct chopin_wifi_state *fd,
     t32[7] = (fsub << 16) | (ftype << 20) | (use_fr ? ((spe_idx & 0x1fU) << 11) : 0U);
     io_copy(tbuf + 32U, frame, len);
 
-    {
-        unsigned dw0 = t32[0], dw1 = t32[1], dw2 = t32[2], dw3 = t32[3];
-        unsigned dw4 = t32[4], dw5 = t32[5], dw6 = t32[6], dw7 = t32[7];
-        IOLog("YW:txm t=%u p=%u ft=%u fs=%x l=%u q=%u id=%02x w=%u b=%u rt=%u rm=%u fr=%u %08x %08x %08x %08x %08x %08x %08x %08x\n",
-              mono_ms(), fd->sta.phase, ftype, fsub, len,
-              (dw0 >> 25) & 0x7fU, dw5 & 0xffU, dw1 & 0x3ffU, (dw1 >> 24) & 0x3fU,
-              (dw3 >> 11) & 0x1fU, (dw2 >> 16) & 0xffU, (dw2 >> 31) & 1U,
-              dw0, dw1, dw2, dw3, dw4, dw5, dw6, dw7);
-    }
-
     td[0] = fd->dma_pa + 0x4000U + ti * 0x1000U;
     td[1] = 0x40000000U | ((n & 0x3fffU) << 16);
     td[2] = td[3] = 0U;
@@ -2044,15 +2098,36 @@ __attribute__((noinline)) static int soc3_tx_eth(struct chopin_wifi_state *fd,
 {
     if (!fd->ready || !eth || len < 14U || len > 1514U)
         return -22;
+    if (fd->bss_absent_flag)
+        return -35;
     unsigned long wf = fd->wf;
-    unsigned ti = fd->dtxi & 15U;
-    unsigned next = (ti + 1U) & 15U;
-    if (rd32(wf + 0x130cU) == next &&
-        poll_reg(wf + 0x130cU, 0xfffU, next, 0, 20000U, NULL))
-        return -10;
-    volatile unsigned char *tbuf = fd->dma + 0x25000U + ti * 0x800U;
+    unsigned ti = fd->dtxi & SOC3_TX0_MASK;
+    unsigned next = (ti + 1U) & SOC3_TX0_MASK;
+    if (rd32(wf + 0x130cU) == next) {
+        soc3_drain_txfd(fd);
+        if (poll_reg(wf + 0x130cU, 0xfffU, next, 0, 4000U, NULL)) {
+            if (!fd->tx_full_ms) fd->tx_full_ms = mono_ms();
+            return -10;
+        }
+    }
+    fd->tx_full_ms = 0U;
+    if (fd->tx_busy[ti >> 6] & (1ULL << (ti & 63U))) {
+        for (unsigned w = 0U; w < 20U; ++w) {
+            soc3_drain_txfd(fd);
+            if (!(fd->tx_busy[ti >> 6] & (1ULL << (ti & 63U)))) break;
+            udelay_cnt(100U);
+        }
+        if (fd->tx_busy[ti >> 6] & (1ULL << (ti & 63U))) {
+            unsigned short age = (unsigned short)((unsigned short)mono_ms() - fd->tx_ts_ms[ti]);
+            if (age < 1500U)
+                return -35;
+            fd->tx_busy_stall++;
+            fd->tx_busy[ti >> 6] &= ~(1ULL << (ti & 63U));
+        }
+    }
+    volatile unsigned char *tbuf = fd->dma + SOC3_TX0_BUF_OFF + ti * 0x800U;
     volatile unsigned *td = (volatile unsigned *)(void *)(fd->dma + 0x24000U + ti * 16U);
-    unsigned txd_pa = fd->dma_pa + 0x25000U + ti * 0x800U;
+    unsigned txd_pa = fd->dma_pa + SOC3_TX0_BUF_OFF + ti * 0x800U;
     volatile unsigned *t32 = (volatile unsigned *)(void *)tbuf;
     for (unsigned i = 0U; i < 16U; i++)
         t32[i] = 0U;
@@ -2070,6 +2145,8 @@ __attribute__((noinline)) static int soc3_tx_eth(struct chopin_wifi_state *fd,
     td[1] = 0x40400000U;
     td[2] = td[3] = 0U;
     __asm__ volatile("dsb sy" ::: "memory");
+    fd->tx_busy[ti >> 6] |= (1ULL << (ti & 63U));
+    fd->tx_ts_ms[ti] = (unsigned short)mono_ms();
     fd->dtxi = next;
     wr32(wf + 0x1308U, next);
     return 0;
@@ -2083,19 +2160,61 @@ static int soc3_ch_priv(struct chopin_wifi_state *fd, unsigned req, unsigned ch)
     b[5] = ch <= 14U ? 1U : 2U;
     b[10] = 0xffU;
     if (req) put32(b + 12U, 4000U);
-    int rc = rt_cmd(0x1cU, 1U, b, 24U, 0U, NULL, 0U);
-    if (!req)
-        IOLog("YW:crel t=%u ch=%u tk=%u rc=%d\n", mono_ms(), ch, fd->ch_tok, rc);
-    return rc;
+    return rt_cmd(0x1cU, 1U, b, 24U, 0U, NULL, 0U);
 }
 
-static int soc3_set_bss_info(struct chopin_wifi_state *fd, unsigned conn, unsigned port_open, unsigned idle)
+__attribute__((noinline, minsize)) static void soc3_parse_peer_ies(struct chopin_wifi_state *fd, const volatile unsigned char *ies, unsigned len)
+{
+    unsigned at = 0U;
+    while (at + 2U <= len) {
+        unsigned id = ies[at], elen = ies[at + 1U];
+        if (elen > len - at - 2U) break;
+        const volatile unsigned char *v = ies + at + 2U;
+        if (id == 45U && elen >= 26U) {
+            fd->peer.ht = 1U;
+            fd->peer.ht_cap = (unsigned short)le16_at(v);
+            fd->peer.ampdu = v[2];
+            fd->peer.ht_mcs0 = v[3];
+            fd->peer.ht_mcs1 = v[4];
+        } else if (id == 61U && elen >= 22U) {
+            fd->peer.ht_op1 = v[1];
+        } else if (id == 191U && elen >= 12U) {
+            fd->peer.vht = 1U;
+            fd->peer.vht_cap = le32_at(v);
+            fd->peer.vht_rx_mcs = (unsigned short)le16_at(v + 4U);
+            fd->peer.vht_tx_mcs = (unsigned short)le16_at(v + 8U);
+        } else if (id == 192U && elen >= 5U) {
+            fd->peer.vht_bw = v[0];
+            fd->peer.vht_s1 = v[1];
+        } else if (id == 221U && elen >= 7U && v[0] == 0x00U && v[1] == 0x50U && v[2] == 0xf2U && v[3] == 0x02U) {
+            fd->peer.wmm = 1U;
+        } else if (id == 255U && elen >= 22U && v[0] == 35U) {
+            fd->peer.he = 1U;
+            io_copy(fd->peer.he_mac, v + 1U, 6U);
+            io_copy(fd->peer.he_phy, v + 7U, 11U);
+            fd->peer.he_rx_mcs = (unsigned short)(le16_at(v + 18U) | 0xfff0U);
+            fd->peer.he_tx_mcs = (unsigned short)le16_at(v + 20U);
+        } else if (id == 255U && elen >= 7U && v[0] == 36U) {
+            fd->peer.he_op_ok = 1U;
+            io_copy(fd->peer.he_op, v + 1U, 6U);
+        }
+        at += 2U + elen;
+    }
+}
+
+__attribute__((noinline, minsize)) static int soc3_set_bss_info(struct chopin_wifi_state *fd, unsigned conn, unsigned port_open, unsigned idle)
 {
     unsigned char *b = rt_zero(116U);
     unsigned ch = fd->sta_ch ? fd->sta_ch : 1U;
     unsigned band = ch <= 14U ? 1U : 2U;
     unsigned op = band == 2U ? 0x0ff0U : 0x0fffU;
     unsigned basic = band == 2U ? 0x0150U : 0x000fU;
+    unsigned use_ht = (!idle && conn && fd->peer.ht) ? 1U : 0U;
+    unsigned use_vht = (use_ht && band == 2U && fd->peer.vht) ? 1U : 0U;
+    unsigned use_he = (use_ht && fd->peer.he) ? 1U : 0U;
+    unsigned phy = band == 2U ? 0x18U : 0x13U;
+    if (use_vht) phy |= 0x20U;
+    if (use_he) phy |= 0x40U;
     b[1] = conn ? 0U : 1U;
     if (!idle) {
         b[3] = (unsigned char)fd->join.ssid_bytes;
@@ -2110,35 +2229,90 @@ static int soc3_set_bss_info(struct chopin_wifi_state *fd, unsigned conn, unsign
     b[52] = band == 2U ? 3U : 1U;
     b[53] = (!idle && fd->join.auth_upper) ? 7U : 0U;
     b[54] = (!idle && fd->join.auth_upper) ? (port_open ? 6U : 7U) : 1U;
-    b[55] = band == 2U ? 0x18U : 0x13U;
+    b[55] = (unsigned char)phy;
     b[58] = 4U;
     b[68] = 0U;
     b[69] = (unsigned char)band;
     b[70] = (unsigned char)ch;
+    if (use_ht) {
+        unsigned sco = fd->peer.ht_op1 & 3U;
+        if ((fd->peer.ht_op1 & 4U) && (sco == 1U || sco == 3U)) {
+            b[71] = (unsigned char)sco;
+            b[80] = (unsigned char)(fd->peer.ht_op1 & 7U);
+        }
+        if (use_vht && fd->peer.vht_bw == 1U && fd->peer.vht_s1 >= 36U && fd->peer.vht_s1 <= 165U) {
+            b[83] = 1U;
+            b[84] = fd->peer.vht_s1;
+        }
+    }
     b[81] = 1U;
-    b[87] = b[88] = b[93] = 1U;
+    b[82] = 1U;
+    put16(b + 86U, basic);
+    b[88] = 2U;
+    b[89] = 2U;
     b[90] = 4U;
+    b[93] = 2U;
+    if (use_he && fd->peer.he_op_ok) {
+        memcpy(b + 96U, fd->peer.he_op, 6U);
+        b[98] |= 1U; /* ER SU Disable (stock heRlmRecHeOperation) */
+    }
     return rt_cmd(0x12U, 1U, b, 116U, 0U, NULL, 0U);
 }
 
-static int soc3_update_sta(struct chopin_wifi_state *fd, unsigned state, unsigned aid)
+__attribute__((noinline, minsize)) static int soc3_update_sta(struct chopin_wifi_state *fd, unsigned state, unsigned aid)
 {
     unsigned char *b = rt_zero(208U);
     unsigned ch = fd->sta_ch ? fd->sta_ch : 1U;
     unsigned band = ch <= 14U ? 1U : 2U;
     unsigned op = band == 2U ? 0x0ff0U : 0x0fffU;
     unsigned basic = band == 2U ? 0x0150U : 0x000fU;
+    unsigned use_ht = (state == 2U && fd->peer.ht) ? 1U : 0U;
+    unsigned use_vht = (use_ht && band == 2U && fd->peer.vht) ? 1U : 0U;
+    unsigned use_he = (use_ht && fd->peer.he) ? 1U : 0U;
+    unsigned phy = band == 2U ? 0x18U : 0x13U;
+    if (use_vht) phy |= 0x20U;
+    if (use_he) phy |= 0x40U;
     b[0] = 0U; b[1] = 0x41U;
     memcpy(b + 2U, fd->ap.bssid, 6U);
     put16(b + 8U, aid & 0x3fffU); put16(b + 10U, 10U);
-    b[13] = band == 2U ? 0x18U : 0x13U;
+    b[13] = (unsigned char)phy;
     put16(b + 14U, op); put16(b + 16U, basic);
     b[18] = 1U;
     b[20] = (unsigned char)state;
-    b[21] = b[24] = 0xffU;
+    b[21] = (use_ht && fd->peer.ht_mcs0) ? fd->peer.ht_mcs0 : 0xffU;
+    b[24] = b[21];
+    b[25] = use_ht ? fd->peer.ht_mcs1 : 0U;
     b[54] = 5U; b[55] = 0xffU;
     put16(b + 74U, band == 2U ? 0x004bU : 0x0000U);
     put16(b + 96U, 0xffffU);
+    if (use_ht) {
+        put16(b + 42U, fd->peer.ht_cap & 0x01efU);
+        b[48] = fd->peer.ampdu ? fd->peer.ampdu : 0x17U;
+        b[49] = fd->peer.ht_op1 & 7U;
+        b[68] = 2U;
+        b[76] = 1U;
+        b[77] = 1U;
+        if (use_he) {
+            unsigned he_ba = 64U;
+            b[23] = 1U;
+            put16(b + 92U, he_ba);
+            put16(b + 94U, he_ba);
+            memcpy(b + 136U, fd->peer.he_mac, 6U);
+            memcpy(b + 142U, fd->peer.he_phy, 11U);
+            put16(b + 156U, fd->peer.he_rx_mcs ? fd->peer.he_rx_mcs : 0xfffaU);
+            put16(b + 158U, fd->peer.he_tx_mcs ? fd->peer.he_tx_mcs : 0xfffaU);
+            put16(b + 160U, 0xffffU); put16(b + 162U, 0xffffU);
+            put16(b + 164U, 0xffffU); put16(b + 166U, 0xffffU);
+        } else {
+            b[92] = 64U;
+            b[93] = 64U;
+        }
+        if (use_vht) {
+            put32(b + 56U, fd->peer.vht_cap & 0x038001b0U);
+            put16(b + 60U, fd->peer.vht_rx_mcs ? fd->peer.vht_rx_mcs : 0xfffaU);
+            put16(b + 64U, fd->peer.vht_tx_mcs ? fd->peer.vht_tx_mcs : 0xfffaU);
+        }
+    }
     return rt_cmd(0x13U, 1U, b, 208U, 0U, NULL, 0U);
 }
 
@@ -2189,7 +2363,7 @@ static int soc3_send_auth(struct chopin_wifi_state *fd)
     return rc;
 }
 
-static int soc3_send_assoc(struct chopin_wifi_state *fd)
+__attribute__((noinline, minsize)) static int soc3_send_assoc(struct chopin_wifi_state *fd)
 {
     unsigned char *f = g_tx_pkt;
     soc3_fill_mgmt(fd, f, 0x0000U);
@@ -2207,29 +2381,50 @@ static int soc3_send_assoc(struct chopin_wifi_state *fd)
         }
         memcpy(f + n, fd->join.rsn, fd->join.rsn_bytes); n += fd->join.rsn_bytes;
     }
+    /* HT Capabilities IE (45, 26B): 2x2 MIMO MCS 0..15, SGI20/40, LDPC, 40MHz on 2.4G & 5G */
+    memset(f + n, 0, 28U);
+    f[n] = 45U; f[n + 1U] = 26U;
+    put16(f + n + 2U, 0x01efU);
+    f[n + 4U] = 0x17U;
+    f[n + 5U] = 0xffU; f[n + 6U] = 0xffU;
+    n += 28U;
+    /* VHT Capabilities IE (191, 12B) on 5 GHz: 80MHz, SGI80, LDPC, 2x2 MCS 0..9 */
+    if (fd->sta_ch > 14U) {
+        memset(f + n, 0, 14U);
+        f[n] = 191U; f[n + 1U] = 12U;
+        put32(f + n + 2U, 0x038001b0U);
+        put16(f + n + 6U, 0xfffaU);
+        put16(f + n + 10U, 0xfffaU);
+        n += 14U;
+    }
+    /* HE Capabilities IE (255/35, 22B) when AP advertises 802.11ax (Wi-Fi 6) */
+    if (fd->peer.he) {
+        static const unsigned char he_ie[24] = {
+            255, 22, 35,
+            0x01, 0x00, 0x00, 0x12, 0x00, 0x00,
+            0x02, 0x20, 0xcc, 0x12, 0x0d, 0x00, 0xaf, 0xc8, 0x11, 0x00, 0x00,
+            0xfa, 0xff, 0xfa, 0xff
+        };
+        memcpy(f + n, he_ie, 24U);
+        if (fd->sta_ch > 14U) f[n + 9U] = 0x04U;
+        n += 24U;
+    }
+    /* WMM Info IE (221, 7B) */
+    static const unsigned char wmm_ie[9] = {221, 7, 0x00, 0x50, 0xf2, 0x02, 0x00, 0x01, 0x00};
+    memcpy(f + n, wmm_ie, 9U); n += 9U;
     return soc3_tx_mgmt(fd, f, n);
 }
 
 static void soc3_sta_fail(struct chopin_wifi_state *fd, int err, unsigned phase)
 {
     if (fd->sta.phase == LK_WIFI_STA_DOWN || fd->sta.phase == LK_WIFI_STA_FAILED) return;
-    unsigned pc0 = rd32(fd->va[8] + 0x0204U), pc1 = rd32(fd->va[8] + 0x0208U);
-    unsigned w1s = rd32(fd->wf + 0x1200U), w1g = rd32(fd->wf + 0x1208U);
-    unsigned w0s = rd32(fd->wf + 0x0200U), w0g = rd32(fd->wf + 0x0208U);
-    unsigned d0 = rd32(fd->wf + 0x209cU), d1 = rd32(fd->wf + 0x2140U), d2 = rd32(fd->wf + 0x2180U);
-    unsigned didx0 = rd32(fd->wf + 0x130cU) & 15U;
-    volatile unsigned *td0 = (volatile unsigned *)(void *)(fd->dma + 0x24000U);
-    unsigned td_prev = td0[((didx0 - 1U) & 15U) * 4U + 1U];
-    unsigned td_cur = td0[didx0 * 4U + 1U];
-    unsigned w1m = rd32(fd->wf + 0x052cU), w1b = rd32(fd->wf + 0x1600U), ext17 = rd32(fd->wf + 0x201cU);
-    int rel = soc3_ch_priv(fd, 0U, fd->sta_ch);
+    (void)soc3_ch_priv(fd, 0U, fd->sta_ch);
     (void)rt_cmd(0x14U, 1U, NULL, 4U, 0U, NULL, 0U);
     (void)soc3_set_bss_info(fd, 0U, 0U, 1U);
-    IOLog("YukinoWIFI: fail t=%u ph=%u err=%d rel=%d ev1=%08x tx17=%u/%u tx0=%u/%u rx=%u pc=%08x/%08x w1=%08x/%08x w0=%08x/%08x ds=%08x/%08x/%08x td=%08x/%08x ex=%08x/%08x/%08x\n",
-          mono_ms(), phase, err, rel, fd->rt_ev1, fd->txi, rd32(fd->wf + 0x141cU), fd->dtxi, rd32(fd->wf + 0x130cU),
-          fd->sta.rx_packets, pc0, pc1, w1s, w1g, w0s, w0g, d0, d1, d2, td_prev, td_cur, w1m, w1b, ext17);
+    IOLog("YukinoWIFI: fail ph=%u err=%d\n", phase, err);
     fd->sta.failed_phase = phase; fd->sta.error = err;
     fd->sta.phase = LK_WIFI_STA_FAILED; fd->sta.result = 2U;
+    memset(fd->tx_busy, 0, sizeof(fd->tx_busy));
     lk_wifi_secret_clear(fd->ptk, sizeof(fd->ptk));
     lk_wifi_secret_clear(fd->gtk, sizeof(fd->gtk));
     lk_wifi_secret_clear(&fd->join, sizeof(fd->join));
@@ -2360,25 +2555,15 @@ __attribute__((noinline)) static void soc3_handle_sta_rx(struct chopin_wifi_stat
     fd->sta.rx_packets++;
 
     if (translated) {
-        if (plen <= sizeof(g_rx_eth)) {
+        if (plen <= 1600U) {
+            g_rx_eth = g_rx_eth_raw + ((unsigned long)p & 7UL);
             io_copy(g_rx_eth, p, plen);
-            if (fd->rx_data < 8U) {
-                IOLog("YW:drx tr=1 l=%u et=%04x r=%08x/%08x\n",
-                      plen, plen >= 14U ? be16_at(g_rx_eth + 12U) : 0U, rxd0, rxd2);
-            }
             soc3_deliver_eth(fd, plen);
-        } else {
-            static unsigned rxdrop_n;
-            if (rxdrop_n < 4U) { rxdrop_n++; IOLog("YW:rxdrop tr=1 l=%u\n", plen); }
         }
         return;
     }
     if (plen < 24U) return;
     unsigned ftype = (p[0] >> 2) & 3U, fsub = (p[0] >> 4) & 0xfU;
-    if (fd->sta.phase <= LK_WIFI_STA_ASSOC && ftype == 0U && fsub != 8U && fsub != 0xdU) {
-        IOLog("YW:rxm s=%x l=%u d=%02x:%02x:%02x b=%02x:%02x:%02x\n",
-              fsub, plen, p[4], p[5], p[6], p[16], p[17], p[18]);
-    }
 
     if (ftype == 0U) {
         if (fsub == 8U && fd->sta.phase == LK_WIFI_STA_RUN && !memcmp((const void *)(p + 16U), fd->ap.bssid, 6U)) {
@@ -2396,7 +2581,6 @@ __attribute__((noinline)) static void soc3_handle_sta_rx(struct chopin_wifi_stat
                 return;
             unsigned st = le16_at(p + 28U);
             fd->sta.rx_auth++; fd->sta.rx_management_status = st;
-            IOLog("YW:auth st=%u sw=%u\n", st, software_frame);
             if (st) { soc3_sta_fail(fd, -(int)st, LK_WIFI_STA_AUTH); return; }
             fd->auth_pending = fd->auth_flushed = 0U;
             int peer_rc = soc3_update_sta(fd, 1U, 0U);
@@ -2412,6 +2596,10 @@ __attribute__((noinline)) static void soc3_handle_sta_rx(struct chopin_wifi_stat
             unsigned st = le16_at(p + 26U), aid = le16_at(p + 28U) & 0x3fffU;
             fd->sta.rx_management_status = st;
             if (st) { soc3_sta_fail(fd, -(int)st, LK_WIFI_STA_ASSOC); return; }
+            if (plen > 30U) soc3_parse_peer_ies(fd, p + 30U, plen - 30U);
+            IOLog("YW:phy ht=%u vht=%u he=%u op1=%x bw=%u s1=%u mcs=%02x/%02x\n",
+                  fd->peer.ht, fd->peer.vht, fd->peer.he, fd->peer.ht_op1, fd->peer.vht_bw, fd->peer.vht_s1,
+                  fd->peer.ht_mcs0, fd->peer.ht_mcs1);
             fd->aid = fd->sta.aid = aid;
             unsigned port_open = fd->join.auth_upper ? 0U : 1U;
             unsigned t_bss = mono_ms();
@@ -2440,17 +2628,7 @@ __attribute__((noinline)) static void soc3_handle_sta_rx(struct chopin_wifi_stat
             yukino_wifi_network_station(&fd->sta);
         } else if ((fsub == 0xcU || fsub == 0xaU) && fd->sta.phase >= LK_WIFI_STA_ASSOC) {
             unsigned rsn = (plen >= 26U) ? le16_at(p + 24U) : 0xffffU;
-            unsigned seq = (plen >= 24U) ? (le16_at(p + 22U) >> 4) : 0xffffU;
-            if (plen >= 24U) {
-                IOLog("YW:deauth t=%u ph=%u sub=%x rsn=%u seq=%u l=%u da=%02x:%02x:%02x:%02x:%02x:%02x sa=%02x:%02x:%02x:%02x:%02x:%02x bssid=%02x:%02x:%02x:%02x:%02x:%02x\n",
-                      mono_ms(), fd->sta.phase, fsub, rsn, seq, plen,
-                      p[4], p[5], p[6], p[7], p[8], p[9],
-                      p[10], p[11], p[12], p[13], p[14], p[15],
-                      p[16], p[17], p[18], p[19], p[20], p[21]);
-            } else {
-                IOLog("YW:deauth t=%u ph=%u sub=%x rsn=%u l=%u short\n",
-                      mono_ms(), fd->sta.phase, fsub, rsn, plen);
-            }
+            IOLog("YW:deauth ph=%u sub=%x rsn=%u\n", fd->sta.phase, fsub, rsn);
             soc3_sta_fail(fd, -54, fd->sta.phase);
         }
     } else if (ftype == 2U && (p[1] & 2U)) {
@@ -2458,7 +2636,8 @@ __attribute__((noinline)) static void soc3_handle_sta_rx(struct chopin_wifi_stat
         unsigned hlen = ((fsub & 8U) ? 26U : 24U) + (((p[1] & 0x40U) && plen > 34U) ? 8U : 0U);
         if (hlen + 8U > plen || p[hlen] != 0xaaU || p[hlen + 1U] != 0xaaU || p[hlen + 2U] != 3U) return;
         unsigned bl = plen - (hlen + 8U);
-        if (bl + 14U > sizeof(g_rx_eth)) return;
+        if (bl + 14U > 1600U) return;
+        g_rx_eth = g_rx_eth_raw;
         io_copy(g_rx_eth, p + 4U, 6U); io_copy(g_rx_eth + 6U, p + 16U, 6U);
         g_rx_eth[12] = p[hlen + 6U]; g_rx_eth[13] = p[hlen + 7U];
         io_copy(g_rx_eth + 14U, p + hlen + 8U, bl);
@@ -2510,7 +2689,11 @@ int yukino_wifi_runtime_poll(struct lk_wifi_probe *s)
     struct chopin_wifi_state *fd = &g_fd;
     if (!fd->ready)
         return 0;
-    unsigned w = drain_rx_rings(fd, 64U);
+    if (!(rd32(fd->va[13] + 0x0120U) & 2U)) {
+        IOLog("YW:wfdma_slp dm=%x w0=%x\n", rd32(fd->va[13] + 0x0120U), rd32(fd->wf + 0x0208U));
+        soc3_rearm_wfdma0(fd);
+    }
+    unsigned w = drain_rx_rings(fd, 512U);
     if (s)
         s->runtime_events += w;
     if (fd->scan_active && (cnt_now() - fd->scan_ts) >= us_to_ticks(6000000U)) {
@@ -2524,15 +2707,11 @@ int yukino_wifi_runtime_poll(struct lk_wifi_probe *s)
     if (fd->sta.phase == LK_WIFI_STA_AUTH || fd->sta.phase == LK_WIFI_STA_ASSOC) {
         unsigned long long now = cnt_now();
         if ((now - fd->sta_ts) >= us_to_ticks(4000000U)) {
-            IOLog("YW:ato t=%u p=%u\n", mono_ms(), fd->sta.phase);
             soc3_sta_fail(fd, -60, fd->sta.phase);
         } else if (fd->sta.phase == LK_WIFI_STA_AUTH && fd->auth_flushed && !fd->auth_recovered) {
             fd->auth_recovered = 1U;
             fd->auth_flushed = 0U;
-            unsigned old_pid = fd->sta.tx_pid;
             int rc = soc3_begin_auth(fd, 1U);
-            IOLog("YW:refresh t=%u flushed=%02x tk=%u grant=%u cmd=%u rc=%d\n",
-                  mono_ms(), old_pid, fd->ch_tok, fd->sta.channel_grant, fd->sta.failed_command, rc);
             if (rc)
                 soc3_sta_fail(fd, rc, LK_WIFI_STA_AUTH);
             else
@@ -2551,21 +2730,43 @@ int yukino_wifi_runtime_poll(struct lk_wifi_probe *s)
     } else if (fd->sta.phase == LK_WIFI_STA_KEYS) {
         if ((cnt_now() - fd->sta_ts) >= us_to_ticks(10000000U))
             soc3_sta_fail(fd, -60, LK_WIFI_STA_KEYS);
-    } else if (fd->sta.phase == LK_WIFI_STA_RUN && fd->run_ms && fd->run_hb_idx < 8U) {
-        static const unsigned hb_marks[8] = {10000U, 20000U, 30000U, 40000U, 45000U, 60000U, 90000U, 120000U};
+    } else if (fd->sta.phase == LK_WIFI_STA_RUN && fd->run_ms) {
         unsigned now = mono_ms();
         unsigned el = now - fd->run_ms;
-        if (el >= hb_marks[fd->run_hb_idx]) {
-            IOLog("YW:hb#%u t=%u dt=%u ph=%u ch=%u bch=%u aid=%u tx=%u rx=%u rxp=%u bcn=%u ltx=%u lrx=%u lbcn=%u ev1=%08x rev=%u/%u/%u/%u abs=%u\n",
-                  fd->run_hb_idx, now, el, fd->sta.phase, fd->sta_ch, fd->last_bcn_ch, fd->aid,
-                  fd->tx_data, fd->rx_data, fd->sta.rx_packets, fd->bcn_cnt,
-                  fd->last_tx_ms, fd->last_rx_ms, fd->last_bcn_ms, fd->rt_ev1,
-                  fd->run_ev_tot[0], fd->run_ev_tot[1], fd->run_ev_tot[2], fd->run_ev_tot[3],
-                  fd->bss_absent_flag);
-            fd->run_hb_idx++;
+        if (fd->run_hb_idx < 8U) {
+            static const unsigned hb_marks[8] = {10000U, 20000U, 30000U, 40000U, 45000U, 60000U, 90000U, 120000U};
+            if (el >= hb_marks[fd->run_hb_idx]) {
+                IOLog("YW:hb#%u t=%u dt=%u ph=%u ch=%u bch=%u aid=%u tx=%u rx=%u rxp=%u bcn=%u ltx=%u lrx=%u lbcn=%u ev1=%08x rev=%u/%u/%u/%u abs=%u\n",
+                      fd->run_hb_idx, now, el, fd->sta.phase, fd->sta_ch, fd->last_bcn_ch, fd->aid,
+                      fd->tx_data, fd->rx_data, fd->sta.rx_packets, fd->bcn_cnt,
+                      fd->last_tx_ms, fd->last_rx_ms, fd->last_bcn_ms, fd->rt_ev1,
+                      fd->run_ev_tot[0], fd->run_ev_tot[1], fd->run_ev_tot[2], fd->run_ev_tot[3],
+                      fd->bss_absent_flag);
+                fd->run_hb_idx++;
+            }
+        }
+        unsigned last_act = fd->last_rx_ms > fd->last_bcn_ms ? fd->last_rx_ms : fd->last_bcn_ms;
+        if (!last_act) last_act = fd->run_ms;
+        unsigned w0_cur = rd32(fd->wf + 0x0208U);
+        unsigned rx_stall_fast = ((w0_cur & 8U) && fd->last_tx_ms && (now - fd->last_tx_ms) <= 2000U &&
+                                  (now - last_act) >= 4000U);
+        if ((now - fd->wdog_ms) >= 8000U &&
+            ((fd->tx_full_ms && (now - fd->tx_full_ms) >= 3000U) ||
+             rx_stall_fast)) {
+            fd->wdog_ms = now;
+            unsigned txw = (rd32(fd->wf + 0x130cU) == ((fd->dtxi + 1U) & SOC3_TX0_MASK));
+            IOLog("YW:wdog w0=%x r0=%u/%u t0=%u/%u st=%u/%u txw=%u\n",
+                  w0_cur, fd->rxi[0] & SOC3_RX0_MASK, rd32(fd->wf + 0x050cU),
+                  fd->dtxi, rd32(fd->wf + 0x130cU), fd->tx_busy_stall, fd->txfd_freed, txw);
+            soc3_rearm_wfdma0(fd);
+            fd->last_bcn_ms = now;
+            if (txw)
+                soc3_sta_fail(fd, -60, LK_WIFI_STA_RUN);
         }
     }
-    return (w || fd->scan_active || fd->sta.phase == LK_WIFI_STA_AUTH ||
+    if (w)
+        return 2;
+    return (fd->scan_active || fd->sta.phase == LK_WIFI_STA_AUTH ||
             fd->sta.phase == LK_WIFI_STA_ASSOC || fd->sta.phase == LK_WIFI_STA_KEYS) ? 1 : 0;
 }
 
@@ -2602,6 +2803,11 @@ int yukino_wifi_runtime_join(struct lk_wifi_probe *s, const struct lk_wifi_join 
     fd->run_ev_tot[0] = fd->run_ev_tot[1] = fd->run_ev_tot[2] = fd->run_ev_tot[3] = 0U;
     fd->run_ev_log[0] = fd->run_ev_log[1] = fd->run_ev_log[2] = fd->run_ev_log[3] = 0U;
     fd->bss_absent_flag = 0U;
+    fd->tx_full_ms = 0U;
+    fd->wdog_ms = 0U;
+    memset(&fd->peer, 0, sizeof(fd->peer));
+    memset(fd->tx_busy, 0, sizeof(fd->tx_busy));
+    if (ap->ie_bytes) soc3_parse_peer_ies(fd, ap->ies, ap->ie_bytes);
     memset(&fd->sta, 0, sizeof(fd->sta));
     fd->sta.phase = LK_WIFI_STA_CONFIG;
     fd->sta.channel = ap->channel;
@@ -2610,15 +2816,10 @@ int yukino_wifi_runtime_join(struct lk_wifi_probe *s, const struct lk_wifi_join 
     fd->sta.ssid_bytes = j->ssid_bytes;
     memcpy(fd->sta.ssid, j->ssid, j->ssid_bytes);
     memcpy(fd->sta.bssid, ap->bssid, 6U);
-    IOLog("YW:tgt %02x:%02x:%02x:%02x:%02x:%02x ch=%u\n",
-          ap->bssid[0], ap->bssid[1], ap->bssid[2], ap->bssid[3], ap->bssid[4], ap->bssid[5], ap->channel);
     yukino_wifi_network_station(&fd->sta);
 
     int ra = soc3_begin_auth(fd, 0U);
-    IOLog("YukinoWIFI: join ch=%u auth=%u rc=%d cmd=%u grant=%u gstat=%u tk=%u ev1=%08x tx17=%u/%u tx0=%u/%u\n",
-          ap->channel, j->auth_upper, ra, fd->sta.failed_command, fd->ch_granted,
-          fd->sta.channel_grant, fd->ch_tok, fd->rt_ev1,
-          fd->txi, rd32(fd->wf + 0x141cU), fd->dtxi, rd32(fd->wf + 0x130cU));
+    IOLog("YukinoWIFI: join ch=%u auth=%u rc=%d\n", ap->channel, j->auth_upper, ra);
     if (ra)
         soc3_sta_fail(fd, ra, fd->sta.phase);
     else
@@ -2638,9 +2839,11 @@ void yukino_wifi_runtime_disconnect(void)
         (void)soc3_add_key(fd, 0U, 1U, 0U, NULL);
         (void)soc3_add_key(fd, 0U, 0U, fd->gtk_id, NULL);
         (void)rt_cmd(0x17U, 1U, NULL, 4U, 0U, NULL, 0U);
+        (void)rt_cmd(0x14U, 1U, NULL, 4U, 0U, NULL, 0U);
         (void)soc3_set_bss_info(fd, 0U, 0U, 1U);
         (void)soc3_ch_priv(fd, 0U, fd->sta_ch);
     }
+    memset(fd->tx_busy, 0, sizeof(fd->tx_busy));
     lk_wifi_secret_clear(fd->ptk, sizeof(fd->ptk));
     lk_wifi_secret_clear(fd->gtk, sizeof(fd->gtk));
     lk_wifi_secret_clear(&fd->join, sizeof(fd->join));
@@ -2657,17 +2860,17 @@ int yukino_wifi_runtime_output(const void *frame, unsigned len)
     if (!fd->ready || fd->sta.phase != LK_WIFI_STA_RUN || !frame || len < 14U || len > 1514U)
         return -6;
     int rc = soc3_tx_eth(fd, (const unsigned char *)frame, len, fd->join.auth_upper != 0U);
-    if (fd->tx_data < 8U) {
-        const unsigned char *f = (const unsigned char *)frame;
-        IOLog("YW:dtx l=%u et=%04x rc=%d t0=%u/%u\n",
-              len, ((unsigned)f[12] << 8) | f[13], rc, fd->dtxi, rd32(fd->wf + 0x130cU));
-    }
     if (rc == 0) {
         fd->last_tx_ms = mono_ms();
         fd->tx_data++;
         fd->sta.tx = fd->tx_data;
     }
     return rc;
+}
+
+int yukino_wifi_runtime_tx_paused(void)
+{
+    return g_fd.bss_absent_flag != 0U;
 }
 
 void yukino_wifi_runtime_data_counts(unsigned *tx, unsigned *rx)
